@@ -1,0 +1,131 @@
+// Messages shared by the client and worker services.
+//
+// Job specifications and results travel as JSON documents of the `awm-core`
+// Rust types inside `JsonPayload`; everything else is plain protobuf.
+// Timestamps are milliseconds since the Unix epoch.
+syntax = "proto3";
+
+package agentic_writing.v1;
+
+enum JobKind {
+  JOB_KIND_UNSPECIFIED = 0;
+  JOB_KIND_STE = 1;
+  JOB_KIND_SLOP = 2;
+  JOB_KIND_REVIEW = 3;
+}
+
+enum WorkerRole {
+  WORKER_ROLE_UNSPECIFIED = 0;
+  WORKER_ROLE_CPU = 1;
+  WORKER_ROLE_GPU = 2;
+}
+
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  ERROR_CODE_INVALID_INPUT = 1;
+  ERROR_CODE_CONTEXT_TOO_LONG = 2;
+  ERROR_CODE_UNSUPPORTED = 3;
+  ERROR_CODE_NOT_FOUND = 4;
+  ERROR_CODE_PERMISSION_DENIED = 5;
+  ERROR_CODE_UNIMPLEMENTED = 6;
+  ERROR_CODE_INTERNAL = 7;
+  ERROR_CODE_WORKER_LOST = 8;
+  ERROR_CODE_TIMEOUT = 9;
+  ERROR_CODE_UNAVAILABLE = 10;
+  ERROR_CODE_RESOURCE_EXHAUSTED = 11;
+}
+
+// A JSON document of an `awm-core` type.
+message JsonPayload {
+  // `awm_core::SCHEMA_VERSION` of the writer.
+  uint32 schema_version = 1;
+  bytes json = 2;
+}
+
+message Progress {
+  string stage = 1;
+  uint64 done = 2;
+  // Zero when the total is not known.
+  uint64 total = 3;
+}
+
+message Question {
+  string id = 1;
+  string text = 2;
+}
+
+message Answer {
+  string id = 1;
+  string text = 2;
+}
+
+message JobError {
+  ErrorCode code = 1;
+  string message = 2;
+  // `awm_core::ContextPlan`, set when the code is CONTEXT_TOO_LONG.
+  optional JsonPayload context_plan = 3;
+}
+
+message JobState {
+  oneof state {
+    Queued queued = 1;
+    Running running = 2;
+    AwaitingInput awaiting_input = 3;
+    Completed completed = 4;
+    JobError failed = 5;
+    Cancelled cancelled = 6;
+  }
+
+  message Queued {}
+  message Running {
+    string node = 1;
+    Progress progress = 2;
+  }
+  message AwaitingInput {
+    repeated Question questions = 1;
+  }
+  message Completed {
+    bool cached = 1;
+  }
+  message Cancelled {}
+}
+
+enum NodeStateKind {
+  NODE_STATE_KIND_UNSPECIFIED = 0;
+  NODE_STATE_KIND_ONLINE = 1;
+  NODE_STATE_KIND_PAUSED = 2;
+  NODE_STATE_KIND_DRAINING = 3;
+  NODE_STATE_KIND_OFFLINE = 4;
+}
+
+message NodeState {
+  NodeStateKind kind = 1;
+  // For PAUSED: when the pause ends. Unset means until resumed.
+  optional int64 paused_until_unix_ms = 2;
+}
+
+// What a worker can run for one job kind.
+message Capability {
+  JobKind kind = 1;
+  uint32 slots = 2;
+  // Models and data files that results of this kind depend on.
+  repeated string model_ids = 3;
+}
+
+// A state change requested for a worker.
+message NodeAction {
+  oneof action {
+    Pause pause = 1;
+    Resume resume = 2;
+    Drain drain = 3;
+  }
+
+  message Pause {
+    // Unset means until resumed.
+    optional int64 until_unix_ms = 1;
+    // Requeue running jobs instead of letting them finish.
+    bool now = 2;
+  }
+  message Resume {}
+  message Drain {}
+}

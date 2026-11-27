@@ -1,0 +1,57 @@
+[package]
+name = "awm-worker"
+description = "CPU and GPU worker of agentic-writing-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "awm-worker"
+path = "src/main.rs"
+
+[features]
+default = []
+# Slop scoring and paper review. Linking against llama.cpp additionally needs
+# the `link` feature, which selects the GPU backend of the llama.cpp build.
+gpu = ["dep:awm-llama", "dep:awm-review", "dep:awm-slop", "dep:hf-hub", "dep:reqwest"]
+link = ["gpu", "awm-llama/link"]
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+awm-client.workspace = true
+awm-core.workspace = true
+awm-llama = { workspace = true, optional = true }
+awm-proto.workspace = true
+awm-review = { workspace = true, optional = true }
+awm-slop = { workspace = true, optional = true }
+awm-ste.workspace = true
+blake3.workspace = true
+clap.workspace = true
+futures.workspace = true
+hf-hub = { workspace = true, optional = true }
+jiff.workspace = true
+nix.workspace = true
+postcard.workspace = true
+rand.workspace = true
+reqwest = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tokio-util.workspace = true
+tonic.workspace = true
+tracing.workspace = true
+tracing-journald.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

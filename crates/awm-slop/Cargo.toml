@@ -1,0 +1,28 @@
+[package]
+name = "awm-slop"
+description = "Slop score and heat map: Binoculars, a machine-text detector and phrase markers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+awm-core.workspace = true
+awm-llama.workspace = true
+blake3.workspace = true
+candle-core.workspace = true
+candle-nn.workspace = true
+candle-transformers.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokenizers.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+unicode-segmentation.workspace = true

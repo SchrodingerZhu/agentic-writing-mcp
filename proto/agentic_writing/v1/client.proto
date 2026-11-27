@@ -1,0 +1,148 @@
+// Protocol between local clients (CLI, MCP adapter, gateway) and the server.
+//
+// On the local Unix socket the caller is identified by its peer credentials.
+// A gateway connects over TCP with the cluster token in the `authorization`
+// metadata entry and names the caller in `x-awm-principal` as `user@host`.
+syntax = "proto3";
+
+package agentic_writing.v1;
+
+import "agentic_writing/v1/common.proto";
+
+service ClientService {
+  rpc Submit(SubmitRequest) returns (Job);
+  // Long-polls up to `wait_ms` until the job is finished or awaits input.
+  rpc GetJob(GetJobRequest) returns (Job);
+  // Streams the job once now and again after every change, until it finishes.
+  rpc WatchJob(WatchJobRequest) returns (stream Job);
+  rpc CancelJob(CancelJobRequest) returns (Job);
+  rpc ListJobs(ListJobsRequest) returns (ListJobsResponse);
+  // Splits a paper into sections and counts their tokens without reviewing it.
+  rpc PlanReviewContext(PlanReviewContextRequest) returns (PlanReviewContextResponse);
+  // Answers the questions of a job in the awaiting-input state.
+  rpc AnswerQuestions(AnswerQuestionsRequest) returns (Job);
+  rpc WatchCluster(WatchClusterRequest) returns (stream ClusterSnapshot);
+  // Pauses, resumes or drains a worker. Requires an admin.
+  rpc SetNodeState(SetNodeStateRequest) returns (NodeStatus);
+}
+
+message Job {
+  string id = 1;
+  JobKind kind = 2;
+  // `user@host`.
+  string owner = 3;
+  int64 created_unix_ms = 4;
+  int64 updated_unix_ms = 5;
+  JobState state = 6;
+  // `awm_core::JobResult`. Set for completed jobs and for jobs awaiting input
+  // (the first pass of a Best-mode review). Never set in job lists.
+  optional JsonPayload result = 7;
+}
+
+message SubmitRequest {
+  // `awm_core::JobSpec`.
+  JsonPayload spec = 1;
+  // An earlier job on a previous revision of the same document. The server
+  // prefers the worker that ran it, so its prompt cache is reused.
+  optional string revision_of = 2;
+}
+
+message GetJobRequest {
+  string id = 1;
+  uint32 wait_ms = 2;
+}
+
+message WatchJobRequest {
+  string id = 1;
+}
+
+message CancelJobRequest {
+  string id = 1;
+}
+
+message ListJobsRequest {
+  // Include other users' jobs. Requires an admin.
+  bool all_users = 1;
+  // Only queued, running and awaiting-input jobs.
+  bool active_only = 2;
+  // Zero means the server default.
+  uint32 limit = 3;
+}
+
+message ListJobsResponse {
+  // Newest first.
+  repeated Job jobs = 1;
+}
+
+message PlanReviewContextRequest {
+  // `awm_core::ReviewSpec`.
+  JsonPayload spec = 1;
+}
+
+message PlanReviewContextResponse {
+  // `awm_core::ContextPlan`.
+  JsonPayload plan = 1;
+}
+
+message AnswerQuestionsRequest {
+  string id = 1;
+  repeated Answer answers = 2;
+}
+
+message WatchClusterRequest {}
+
+message SlotUsage {
+  JobKind kind = 1;
+  uint32 total = 2;
+  uint32 busy = 3;
+}
+
+message NodeStatus {
+  string node = 1;
+  WorkerRole role = 2;
+  string backend = 3;
+  NodeState state = 4;
+  repeated Capability capabilities = 5;
+  repeated SlotUsage slots = 6;
+  double load = 7;
+  uint64 memory_used_bytes = 8;
+  uint64 memory_budget_bytes = 9;
+  repeated string loaded_models = 10;
+  repeated string running_job_ids = 11;
+  optional int64 last_heartbeat_unix_ms = 12;
+  string version = 13;
+}
+
+message QueueStats {
+  JobKind kind = 1;
+  uint32 queued = 2;
+  uint32 running = 3;
+  uint32 awaiting_input = 4;
+}
+
+message CacheStats {
+  uint64 hits = 1;
+  uint64 misses = 2;
+}
+
+message ClusterEvent {
+  int64 at_unix_ms = 1;
+  string message = 2;
+}
+
+message ClusterSnapshot {
+  int64 at_unix_ms = 1;
+  repeated NodeStatus nodes = 2;
+  repeated QueueStats queues = 3;
+  // Active and recently finished jobs the caller may see; without results.
+  repeated Job jobs = 4;
+  CacheStats cache = 5;
+  // Recent events, oldest first.
+  repeated ClusterEvent events = 6;
+}
+
+message SetNodeStateRequest {
+  string node = 1;
+  WorkerRole role = 2;
+  NodeAction action = 3;
+}

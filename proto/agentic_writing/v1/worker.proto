@@ -1,0 +1,161 @@
+// Protocol between the server and its workers.
+//
+// Every call carries the cluster token in the `authorization` metadata entry
+// as `Bearer <token>`.
+syntax = "proto3";
+
+package agentic_writing.v1;
+
+import "agentic_writing/v1/common.proto";
+
+service WorkerService {
+  // One long-lived session per worker process. The first worker message must
+  // be `register`; the server answers with `registered`.
+  rpc Session(stream WorkerMsg) returns (stream ServerMsg);
+
+  // Streams a named artifact, such as the STE dictionary PDF.
+  rpc FetchArtifact(FetchArtifactRequest) returns (stream ArtifactChunk);
+}
+
+message WorkerMsg {
+  oneof msg {
+    Register register = 1;
+    Heartbeat heartbeat = 2;
+    JobProgress progress = 3;
+    JobResult result = 4;
+    JobFailed failed = 5;
+    StateChange state_change = 6;
+    ContextPlanned context_planned = 7;
+    JobAwaitingInput awaiting_input = 8;
+  }
+}
+
+message ServerMsg {
+  oneof msg {
+    Registered registered = 1;
+    Assign assign = 2;
+    Cancel cancel = 3;
+    NodeAction.Pause pause = 4;
+    NodeAction.Resume resume = 5;
+    NodeAction.Drain drain = 6;
+    PlanContext plan_context = 7;
+  }
+}
+
+message Register {
+  // Host name of the worker. Together with `role` it identifies the worker.
+  string node = 1;
+  WorkerRole role = 2;
+  // Inference backend, for example "cpu", "cuda", "rocm" or "vulkan".
+  string backend = 3;
+  repeated Capability capabilities = 4;
+  // Jobs this process is still running, for example after a server restart.
+  repeated InFlight in_flight = 5;
+  // The state the worker restored locally, for example a persisted pause.
+  NodeState state = 6;
+  // Version of the worker binary.
+  string version = 7;
+}
+
+message InFlight {
+  string job_id = 1;
+  uint32 attempt = 2;
+}
+
+message Heartbeat {
+  // One-minute load average divided by the number of logical CPUs.
+  double load = 1;
+  uint64 memory_used_bytes = 2;
+  uint64 memory_budget_bytes = 3;
+  repeated string loaded_models = 4;
+  // Jobs running at the time of the heartbeat; renews their leases.
+  repeated InFlight running = 5;
+}
+
+message JobProgress {
+  string job_id = 1;
+  uint32 attempt = 2;
+  Progress progress = 3;
+}
+
+message JobResult {
+  string job_id = 1;
+  uint32 attempt = 2;
+  // `awm_core::JobResult`.
+  JsonPayload result = 3;
+}
+
+message JobFailed {
+  string job_id = 1;
+  uint32 attempt = 2;
+  JobError error = 3;
+}
+
+// The first pass of a Best-mode review finished with questions for the
+// caller. The slot is free again. When the answers arrive, the server assigns
+// the second pass to the same worker, so its prompt cache is reused.
+message JobAwaitingInput {
+  string job_id = 1;
+  uint32 attempt = 2;
+  repeated Question questions = 3;
+  // `awm_core::JobResult` of the first pass.
+  JsonPayload result = 4;
+}
+
+// Sent when the worker changes state on its own, for example through its
+// local control socket.
+message StateChange {
+  NodeState state = 1;
+}
+
+message ContextPlanned {
+  string request_id = 1;
+  oneof outcome {
+    // `awm_core::ContextPlan`.
+    JsonPayload plan = 2;
+    JobError error = 3;
+  }
+}
+
+message Registered {
+  uint32 heartbeat_interval_ms = 1;
+  // A job whose lease is not renewed within this time is requeued.
+  uint32 lease_ms = 2;
+  // Reported in-flight jobs the server no longer expects from this worker.
+  // The worker cancels them and discards their results.
+  repeated string abandon_job_ids = 3;
+}
+
+message Assign {
+  string job_id = 1;
+  uint32 attempt = 2;
+  // `awm_core::JobSpec`.
+  JsonPayload spec = 3;
+  // `awm_core::FollowUp`, set for the second pass of a Best-mode review.
+  optional JsonPayload follow_up = 4;
+}
+
+message Cancel {
+  string job_id = 1;
+  string reason = 2;
+}
+
+// Asks a GPU worker to plan the context of a review without running it.
+message PlanContext {
+  string request_id = 1;
+  // `awm_core::ReviewSpec`.
+  JsonPayload spec = 2;
+}
+
+message FetchArtifactRequest {
+  string name = 1;
+}
+
+message ArtifactChunk {
+  // Size of the whole artifact in bytes; the same in every chunk.
+  uint64 total_size = 1;
+  // Lowercase hex BLAKE3 hash of the whole artifact; the same in every chunk.
+  string blake3 = 2;
+  uint64 offset = 3;
+  bytes data = 4;
+}

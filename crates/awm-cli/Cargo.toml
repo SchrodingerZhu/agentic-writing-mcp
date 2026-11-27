@@ -1,0 +1,39 @@
+[package]
+name = "awm-cli"
+description = "Command-line interface and dashboard of agentic-writing-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "awm"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+awm-client.workspace = true
+awm-core.workspace = true
+awm-mcp.workspace = true
+awm-server.workspace = true
+awm-slop.workspace = true
+clap.workspace = true
+crossterm.workspace = true
+futures.workspace = true
+jiff.workspace = true
+ratatui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tracing.workspace = true
+tracing-journald.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
