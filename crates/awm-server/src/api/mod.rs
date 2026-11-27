@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod client;
+pub mod paper;
 pub mod worker;
 
 use std::io;
@@ -35,6 +36,9 @@ pub fn bind_tcp(addr: SocketAddr) -> io::Result<TcpListener> {
 /// Binds the client socket at `path`, replacing a stale socket file. Every
 /// local user may connect; the peer credentials identify the caller.
 pub fn bind_unix(path: &Path) -> io::Result<UnixListener> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
     match std::fs::remove_file(path) {
         Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
         _ => {}
@@ -47,10 +51,6 @@ pub fn bind_unix(path: &Path) -> io::Result<UnixListener> {
 /// The status of a request that failed with `error`.
 pub(crate) fn status(error: JobError) -> tonic::Status {
     awm_proto::job_error_to_status(&error)
-}
-
-pub(crate) fn unimplemented(what: &str) -> tonic::Status {
-    status(JobError::unimplemented(what))
 }
 
 #[cfg(test)]
