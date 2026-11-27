@@ -197,9 +197,12 @@ let
   ) cfg.adminUsers;
 
   mcpInstall = pkgs.writeShellScript "agentic-writing-mcp-install" ''
-    # User services start with a fixed PATH; take the login shell's PATH, so
+    # User services start with a fixed PATH and without $SHELL. Search the
+    # system and per-user profiles, then whatever the login shell adds, so
     # that the coding agents installed for this user are found.
-    if login_path=$("$SHELL" -l -c 'printf %s "$PATH"'); then
+    PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:$PATH"
+    shell=$(${pkgs.getent}/bin/getent passwd "$USER" | cut -d: -f7)
+    if [ -n "$shell" ] && login_path=$("$shell" -l -c 'printf %s "$PATH"' 2>/dev/null); then
       PATH="$login_path:$PATH"
     fi
     # Register the wrapper on the system path, which stays valid across
