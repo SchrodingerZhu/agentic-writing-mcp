@@ -1,0 +1,13 @@
+--- a/conversion/base.py
++++ b/conversion/base.py
+@@ -2255,6 +2255,10 @@
+         if chkhsh == "a8594e3edff7c29c003940395316294b2c623e09894deebbc65f33f1515df79e":
+             # ref: https://huggingface.co/databricks/dbrx-base
+             res = "dbrx"
++        if chkhsh == "57e9ff224706b74881a7c1dc9bc5f0859a462bb699d61ce58814b2be3c250421":
++            # ref: https://huggingface.co/WestlakeNLP/DeepReviewer-14B
++            # Phi-4 tokenizer with "???" (id 34115) added as a special token.
++            res = "dbrx"
+         if chkhsh == "c7699093ba4255a91e702aa38a596aa81669f3525dae06c2953267dde580f448":
+             # ref: https://huggingface.co/jinaai/jina-reranker-v1-tiny-en
+             res = "jina-v1-en"
