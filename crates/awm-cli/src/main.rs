@@ -1,7 +1,15 @@
 //! `awm`: the command-line interface of agentic-writing-mcp.
 
+mod calibrate;
 mod commands;
+mod dash;
+mod doctor;
+mod gpu;
+mod input;
+mod render;
+mod wait;
 
+use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use awm_core::JobId;
@@ -17,6 +25,9 @@ struct Cli {
     /// Client socket of the server or gateway.
     #[arg(long, global = true, env = "AWM_SOCKET")]
     socket: Option<PathBuf>,
+    /// When to color the output.
+    #[arg(long, global = true, value_enum, default_value_t = ColorChoice::Auto)]
+    color: ColorChoice,
     #[command(subcommand)]
     command: Command,
 }
@@ -55,21 +66,32 @@ enum Command {
         active: bool,
         #[arg(long)]
         limit: Option<u32>,
+        /// Print the jobs as JSON.
+        #[arg(long)]
+        json: bool,
     },
-    /// Show, wait for or cancel a job.
+    /// Show, wait for, answer or cancel a job.
     Job {
         #[command(subcommand)]
         command: JobCommand,
     },
     /// List the workers.
-    Nodes,
+    Nodes {
+        /// Print the workers as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Show, pause or resume GPU workers.
     Gpu {
         #[command(subcommand)]
         command: GpuCommand,
     },
     /// Check the local setup and the cluster.
-    Doctor,
+    Doctor {
+        /// Only check this WireGuard interface; all interfaces by default.
+        #[arg(long)]
+        wg_interface: Option<String>,
+    },
     /// Calibrate thresholds on human-written text.
     Calibrate {
         #[command(subcommand)]
@@ -103,6 +125,13 @@ struct SubmitOptions {
     /// Wait for the result and print it.
     #[arg(long)]
     wait: bool,
+    /// Print the job as JSON.
+    #[arg(long)]
+    json: bool,
+    /// An earlier job on a previous version of the same text, so the new job
+    /// runs where the earlier one ran and reuses its cached state.
+    #[arg(long, value_name = "JOB")]
+    revision_of: Option<JobId>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -138,8 +167,12 @@ enum SubmitCommand {
         #[arg(long)]
         reviewers: Option<u32>,
         /// A section id, from the context plan, to leave out; repeatable.
-        #[arg(long = "exclude")]
+        #[arg(long = "exclude", value_name = "SECTION")]
         exclude: Vec<String>,
+        /// Replace a section, by id from the context plan, with the text of a
+        /// file; repeatable.
+        #[arg(long = "replace", value_name = "SECTION=FILE", value_parser = parse_key_value::<PathBuf>)]
+        replace: Vec<(String, PathBuf)>,
         /// Keep the reference list.
         #[arg(long)]
         keep_references: bool,
@@ -167,17 +200,52 @@ enum Mode {
     Best,
 }
 
+#[derive(Debug, Args)]
+struct ShowOptions {
+    /// The submitted file, to show issues and the heat map in their source
+    /// lines.
+    #[arg(long)]
+    file: Option<PathBuf>,
+    /// Print the job as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
 #[derive(Debug, Subcommand)]
 enum JobCommand {
-    Show { id: JobId },
-    Wait { id: JobId },
-    Cancel { id: JobId },
+    /// Show a job and its result.
+    Show {
+        id: JobId,
+        #[command(flatten)]
+        options: ShowOptions,
+    },
+    /// Wait until a job finishes or awaits answers, then show it.
+    Wait {
+        id: JobId,
+        #[command(flatten)]
+        options: ShowOptions,
+    },
+    /// Answer the questions of a Best-mode review.
+    Answer {
+        id: JobId,
+        /// An answer to the question with this id; repeatable.
+        #[arg(long = "answer", value_name = "QUESTION=TEXT", value_parser = parse_key_value::<String>, required = true)]
+        answers: Vec<(String, String)>,
+    },
+    Cancel {
+        id: JobId,
+    },
 }
 
 #[derive(Debug, Args)]
 struct GpuTarget {
-    /// The node; the local GPU worker by default.
+    /// The node, changed through the server; without it, the GPU worker on
+    /// this host, reached through its control socket.
     node: Option<String>,
+    /// Control socket of the local GPU worker; by default the one in the
+    /// worker configuration.
+    #[arg(long, env = "AWM_CONTROL_SOCKET", conflicts_with = "node")]
+    control_socket: Option<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -185,6 +253,9 @@ enum GpuCommand {
     Status {
         #[command(flatten)]
         target: GpuTarget,
+        /// Print the status as JSON.
+        #[arg(long)]
+        json: bool,
     },
     Pause {
         #[command(flatten)]
@@ -205,7 +276,43 @@ enum GpuCommand {
 #[derive(Debug, Subcommand)]
 enum CalibrateCommand {
     /// Set slop thresholds from a directory of human-written documents.
-    Slop { dir: PathBuf },
+    ///
+    /// Every text file under the directory is scored through the cluster. The
+    /// thresholds are printed as a table for the GPU worker configuration.
+    Slop {
+        dir: PathBuf,
+        /// Share of the human-written documents that the thresholds may flag.
+        #[arg(long, default_value_t = awm_slop::calibrate::TARGET_FPR)]
+        fpr: f64,
+        /// Write the table to this file instead of standard output.
+        #[arg(long, short)]
+        output: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum ColorChoice {
+    Auto,
+    Always,
+    Never,
+}
+
+impl ColorChoice {
+    /// Whether to color standard output.
+    fn enabled(self) -> bool {
+        match self {
+            Self::Always => true,
+            Self::Never => false,
+            Self::Auto => std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
+        }
+    }
+}
+
+fn parse_key_value<V: From<String>>(arg: &str) -> Result<(String, V), String> {
+    match arg.split_once('=') {
+        Some((key, value)) if !key.is_empty() => Ok((key.to_owned(), V::from(value.to_owned()))),
+        _ => Err(format!("expected KEY=VALUE, got {arg:?}")),
+    }
 }
 
 #[tokio::main]
