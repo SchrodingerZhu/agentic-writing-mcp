@@ -491,7 +491,7 @@ fn default_max_backoff_secs() -> u64 {
 }
 
 fn default_idle_unload_secs() -> u64 {
-    900
+    1200
 }
 
 fn default_llama_server() -> PathBuf {

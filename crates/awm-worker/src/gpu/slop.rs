@@ -1,9 +1,10 @@
 //! Slop scoring: the in-process Binoculars and detector backends, and the
 //! executor that scores paragraphs and caches their signals.
 
-use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, RwLock};
+
+use foyer::{Cache, CacheBuilder, S3FifoConfig};
 
 use async_trait::async_trait;
 use awm_core::report::{SlopReport, Span};
@@ -159,52 +160,32 @@ impl ParagraphSignals {
 type ParagraphKey = [u8; 32];
 
 /// Signals of recently scored paragraphs, so a revised document only scores
-/// the paragraphs that changed. Evicts the oldest entries first.
+/// the paragraphs that changed. S3-FIFO eviction, weighted by entry size.
 struct ParagraphCache {
-    capacity: usize,
-    inner: Mutex<CacheInner>,
-}
-
-#[derive(Default)]
-struct CacheInner {
-    entries: HashMap<ParagraphKey, Arc<ParagraphSignals>>,
-    order: VecDeque<ParagraphKey>,
-    size: usize,
+    inner: Cache<ParagraphKey, Arc<ParagraphSignals>>,
 }
 
 impl ParagraphCache {
     fn new(capacity: usize) -> Self {
         Self {
-            capacity,
-            inner: Mutex::default(),
+            inner: CacheBuilder::new(capacity)
+                .with_name("slop-paragraphs")
+                // Few jobs touch it at once; one shard keeps the bound exact.
+                .with_shards(1)
+                .with_weighter(|_key: &ParagraphKey, signals: &Arc<ParagraphSignals>| {
+                    signals.weight()
+                })
+                .with_eviction_config(S3FifoConfig::default())
+                .build(),
         }
     }
 
     fn get(&self, key: &ParagraphKey) -> Option<Arc<ParagraphSignals>> {
-        self.inner.lock().ok()?.entries.get(key).cloned()
+        self.inner.get(key).map(|entry| Arc::clone(entry.value()))
     }
 
     fn insert(&self, key: ParagraphKey, signals: Arc<ParagraphSignals>) {
-        let weight = signals.weight();
-        if weight > self.capacity {
-            return;
-        }
-        let Ok(mut inner) = self.inner.lock() else {
-            return;
-        };
-        if inner.entries.insert(key, signals).is_some() {
-            return;
-        }
-        inner.order.push_back(key);
-        inner.size += weight;
-        while inner.size > self.capacity {
-            let Some(oldest) = inner.order.pop_front() else {
-                break;
-            };
-            if let Some(evicted) = inner.entries.remove(&oldest) {
-                inner.size -= evicted.weight();
-            }
-        }
+        self.inner.insert(key, signals);
     }
 }
 
@@ -465,17 +446,17 @@ mod tests {
     }
 
     #[test]
-    fn cache_evicts_oldest_first() {
+    fn cache_stays_within_its_weight() {
         let one = Arc::new(signals(1, 0.0));
         let weight = one.weight();
         let cache = ParagraphCache::new(2 * weight);
         cache.insert([1; 32], one.clone());
-        cache.insert([2; 32], one.clone());
-        cache.insert([1; 32], one.clone());
-        cache.insert([3; 32], one);
-        assert!(cache.get(&[1; 32]).is_none());
-        assert!(cache.get(&[2; 32]).is_some());
-        assert!(cache.get(&[3; 32]).is_some());
+        assert!(cache.get(&[1; 32]).is_some());
+        for key in 2..10u8 {
+            cache.insert([key; 32], one.clone());
+        }
+        assert!(cache.inner.usage() <= 2 * weight);
+        assert!(cache.get(&[9; 32]).is_some());
     }
 
     #[test]

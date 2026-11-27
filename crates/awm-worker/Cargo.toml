@@ -19,7 +19,7 @@ path = "src/main.rs"
 default = []
 # Slop scoring and paper review. Linking against llama.cpp additionally needs
 # the `link` feature, which selects the GPU backend of the llama.cpp build.
-gpu = ["dep:awm-llama", "dep:awm-review", "dep:awm-slop", "dep:hf-hub", "dep:reqwest"]
+gpu = ["dep:awm-llama", "dep:awm-review", "dep:awm-slop", "dep:foyer", "dep:hf-hub", "dep:reqwest"]
 link = ["gpu", "awm-llama/link"]
 
 [dependencies]
@@ -33,6 +33,7 @@ awm-review = { workspace = true, optional = true }
 awm-slop = { workspace = true, optional = true }
 awm-ste.workspace = true
 blake3.workspace = true
+foyer = { workspace = true, optional = true }
 clap.workspace = true
 futures.workspace = true
 hf-hub = { workspace = true, optional = true }

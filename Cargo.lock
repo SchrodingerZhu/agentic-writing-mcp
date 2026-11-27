@@ -435,6 +435,7 @@ dependencies = [
  "awm-ste",
  "blake3",
  "clap",
+ "foyer",
  "futures",
  "hf-hub",
  "jiff 1.0.3",
