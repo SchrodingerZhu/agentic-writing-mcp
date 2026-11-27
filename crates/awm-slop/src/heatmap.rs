@@ -73,8 +73,10 @@ pub fn build_report(
     thresholds: &Thresholds,
 ) -> Result<SlopReport> {
     let text = spec.text.as_str();
+    // The published thresholds hold for the reference alignment, which also
+    // counts the cross-entropy at the final position.
     let document_score = binoculars
-        .score(0..binoculars.nll.len())
+        .document_score()
         .ok_or_else(|| SlopError::InvalidInput("the text has no tokens to score".into()))?;
 
     let ranges = sentences(text);
@@ -333,7 +335,10 @@ mod tests {
         assert!(second.rank_score > first.rank_score);
         assert_eq!(report.top_spans[0].text, second.text);
         assert_eq!(report.signals.markers.count, 1);
-        assert_eq!(report.signals.binoculars.score, 0.5);
+        assert_eq!(
+            Some(report.signals.binoculars.score),
+            binoculars.document_score()
+        );
         assert_eq!(report.tokens.as_ref().map(Vec::len), Some(n));
     }
 }
