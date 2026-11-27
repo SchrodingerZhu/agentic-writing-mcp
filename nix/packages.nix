@@ -12,6 +12,7 @@
   zstd,
   aws-lc,
   clippy,
+  cacert,
   python3,
   llama-cpp,
   rocmPackages,
@@ -272,7 +273,8 @@ in
     clippy = cargoCheck "clippy" [ clippy ] ''
       cargo clippy --offline --workspace --all-targets --features awm-worker/link -- -D warnings
     '';
-    tests = cargoCheck "tests" [ ] ''
+    # The HTTP clients load the system's CA certificates when they are built.
+    tests = cargoCheck "tests" [ cacert ] ''
       cargo test --offline --workspace --features awm-worker/link
     '';
   };

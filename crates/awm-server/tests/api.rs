@@ -1,6 +1,7 @@
 //! Runs the client service in process over a temporary Unix socket and TCP,
-//! with the redb store, the result cache and a fake scheduler whose worker
-//! finishes jobs at once.
+//! with the redb store and the result cache, and either a fake scheduler
+//! whose worker finishes jobs at once or the real scheduler with a fake
+//! worker that speaks the worker protocol over TCP.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -19,11 +20,13 @@ use awm_core::{
     WorkerRole, WritingType,
 };
 use awm_proto::pb;
+use awm_proto::pb::server_msg::Msg as ServerMsg;
+use awm_proto::pb::worker_msg::Msg as WorkerMsg;
 use awm_server::api::auth::Authenticator;
 use awm_server::artifacts::FileArtifactStore;
 use awm_server::cache::{HybridResultCache, ResultCache};
 use awm_server::gateway::Gateway;
-use awm_server::scheduler::{Inbound, Outbound, Scheduler};
+use awm_server::scheduler::{Inbound, Outbound, QueueScheduler, Scheduler, SchedulerDeps};
 use awm_server::store::{JobEvents, JobStore, RedbJobStore, Transition};
 use awm_server::{Services, api, serve};
 use futures::StreamExt;
@@ -210,10 +213,10 @@ impl Scheduler for FakeScheduler {
     }
 }
 
-struct Harness {
+struct Harness<S = FakeScheduler> {
     dir: tempfile::TempDir,
     services: Arc<Services>,
-    scheduler: Arc<FakeScheduler>,
+    scheduler: Arc<S>,
     socket: PathBuf,
     url: String,
     artifact: Vec<u8>,
@@ -222,6 +225,15 @@ struct Harness {
 
 impl Harness {
     async fn start() -> Self {
+        Self::start_with(JobsConfig::default(), |deps| {
+            FakeScheduler::start(deps.store, deps.cache, deps.events)
+        })
+        .await
+    }
+}
+
+impl<S: Scheduler> Harness<S> {
+    async fn start_with(jobs: JobsConfig, scheduler: impl FnOnce(SchedulerDeps) -> Arc<S>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("client.sock");
         let pdf = dir.path().join("ste.pdf");
@@ -242,7 +254,7 @@ impl Harness {
                 memory: ByteSize::mib(4),
                 disk: ByteSize::mib(64),
             },
-            jobs: JobsConfig::default(),
+            jobs,
         });
 
         let store: Arc<dyn JobStore> =
@@ -253,7 +265,12 @@ impl Harness {
                 .unwrap(),
         );
         let events = JobEvents::new();
-        let scheduler = FakeScheduler::start(store.clone(), cache.clone(), events.clone());
+        let scheduler = scheduler(SchedulerDeps {
+            store: store.clone(),
+            cache: cache.clone(),
+            events: events.clone(),
+            jobs: config.jobs.clone(),
+        });
         let artifacts = FileArtifactStore::load(&config.artifacts, None).unwrap();
         let token = ClusterToken::new(TOKEN).unwrap();
         let services = Arc::new(Services::new(
@@ -639,4 +656,114 @@ async fn gateway_forwards_the_local_user() {
 
     shutdown.cancel();
     served.await.unwrap().unwrap();
+}
+
+/// A worker session over TCP, driven by the test.
+struct WorkerSession {
+    send: mpsc::UnboundedSender<pb::WorkerMsg>,
+    recv: tonic::Streaming<pb::ServerMsg>,
+}
+
+impl WorkerSession {
+    /// Opens a session for a CPU worker with one STE slot and registers it.
+    async fn connect(url: &str) -> (Self, pb::Registered) {
+        let token = ClusterToken::new(TOKEN).unwrap();
+        let channel = awm_client::tcp_channel(url).await.unwrap();
+        let (send, outbound) = mpsc::unbounded_channel();
+        let register = pb::Register {
+            node: "w1".into(),
+            role: pb::WorkerRole::Cpu.into(),
+            backend: "cpu".into(),
+            capabilities: vec![pb::Capability {
+                kind: pb::JobKind::Ste.into(),
+                slots: 1,
+                model_ids: vec![MODELS.into()],
+            }],
+            in_flight: vec![],
+            state: None,
+            version: "test".into(),
+        };
+        send.send(pb::WorkerMsg {
+            msg: Some(WorkerMsg::Register(register)),
+        })
+        .unwrap();
+        let recv = worker_client(channel, &token)
+            .session(tokio_stream::wrappers::UnboundedReceiverStream::new(
+                outbound,
+            ))
+            .await
+            .unwrap()
+            .into_inner();
+        let mut session = Self { send, recv };
+        match session.next().await {
+            ServerMsg::Registered(registered) => (session, registered),
+            other => panic!("expected registration, got {other:?}"),
+        }
+    }
+
+    fn send(&self, msg: WorkerMsg) {
+        self.send.send(pb::WorkerMsg { msg: Some(msg) }).unwrap();
+    }
+
+    async fn next(&mut self) -> ServerMsg {
+        let next = tokio::time::timeout(Duration::from_secs(10), self.recv.next()).await;
+        match next {
+            Ok(Some(Ok(msg))) => msg.msg.expect("server message"),
+            other => panic!("expected a server message, got {other:?}"),
+        }
+    }
+
+    async fn assignment(&mut self) -> pb::Assign {
+        match self.next().await {
+            ServerMsg::Assign(assign) => assign,
+            other => panic!("expected an assignment, got {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn queue_scheduler_runs_jobs_on_a_worker_session() {
+    let jobs = JobsConfig {
+        lease_secs: 2,
+        heartbeat_secs: 1,
+        ..JobsConfig::default()
+    };
+    let harness = Harness::start_with(jobs, |deps| Arc::new(QueueScheduler::new(deps))).await;
+    let client = harness.local().await;
+
+    // A job submitted while no worker is connected waits in its queue.
+    let first = client.submit(&ste("Close the valve."), None).await.unwrap();
+    assert_eq!(first.state, JobState::Queued);
+
+    let (mut worker, registered) = WorkerSession::connect(&harness.url).await;
+    assert_eq!(registered.lease_ms, 2_000);
+    let assign = worker.assignment().await;
+    assert_eq!(assign.job_id, first.id.to_string());
+    assert_eq!(assign.attempt, 1);
+    let spec: JobSpec = assign.spec.unwrap().decode().unwrap();
+    assert_eq!(spec, ste("Close the valve."));
+
+    // The worker disconnects while running the job, which goes back to its
+    // queue and runs again on the next session as a new attempt.
+    drop(worker);
+    let (mut worker, _) = WorkerSession::connect(&harness.url).await;
+    let assign = worker.assignment().await;
+    assert_eq!(assign.job_id, first.id.to_string());
+    assert_eq!(assign.attempt, 2);
+    worker.send(WorkerMsg::Result(pb::JobResult {
+        job_id: assign.job_id,
+        attempt: assign.attempt,
+        result: Some(pb::JsonPayload::encode(&ste_report())),
+    }));
+
+    let done = client
+        .get_job(first.id, Duration::from_secs(10))
+        .await
+        .unwrap();
+    assert_eq!(done.state, JobState::Completed { cached: false });
+    assert_eq!(done.result, Some(ste_report()));
+
+    // The result is cached under the model ids that the worker reported.
+    let again = client.submit(&ste("Close the valve."), None).await.unwrap();
+    assert_eq!(again.state, JobState::Completed { cached: true });
 }

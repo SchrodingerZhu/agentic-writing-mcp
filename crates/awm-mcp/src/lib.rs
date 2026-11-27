@@ -23,7 +23,7 @@ use std::path::Path;
 use rmcp::ServiceExt;
 
 pub use api::{JobApi, LocalApi};
-pub use install::{InstallOptions, InstallReport, install};
+pub use install::{Clients, InstallOptions, InstallReport, default_command, install};
 pub use server::AwmMcp;
 
 /// Name under which agents list this server.
