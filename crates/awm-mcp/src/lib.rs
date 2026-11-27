@@ -4,16 +4,25 @@
 //! that forwards tool calls to the local client socket. The reminders of
 //! [`awm_core::REMINDERS`] are part of the server instructions and lead every
 //! tool result.
+//!
+//! The tools that submit a check return a job id; `get_job` waits for the
+//! result. Agents that support the MCP tasks extension get a task instead,
+//! which ends with the job.
 
+pub mod api;
 pub mod install;
+mod render;
 pub mod server;
+#[cfg(test)]
+mod tests;
 pub mod tools;
+mod wait;
 
 use std::path::Path;
 
-use awm_client::Client;
 use rmcp::ServiceExt;
 
+pub use api::{JobApi, LocalApi};
 pub use install::{InstallOptions, InstallReport, install};
 pub use server::AwmMcp;
 
@@ -23,8 +32,9 @@ pub const SERVER_NAME: &str = "agentic-writing";
 /// Serves MCP on standard input and output until the client disconnects.
 /// `socket` overrides the default client socket.
 pub async fn serve_stdio(socket: Option<&Path>) -> anyhow::Result<()> {
-    let server = AwmMcp::new(Client::local_lazy(socket));
-    let running = server.serve(rmcp::transport::stdio()).await?;
+    let running = AwmMcp::local(socket)
+        .serve(rmcp::transport::stdio())
+        .await?;
     running.waiting().await?;
     Ok(())
 }
