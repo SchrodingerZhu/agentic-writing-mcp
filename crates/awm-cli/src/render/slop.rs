@@ -5,7 +5,7 @@
 use std::fmt::Write;
 
 use awm_core::SlopReport;
-use awm_core::report::{SlopFinding, SlopMeasure, SlopMeasureKind, SlopPlane, SlopReference};
+use awm_core::report::{SlopFinding, SlopMeasure, SlopPlane, SlopReference};
 use crossterm::style::Color;
 
 use super::{Table, bold, excerpt, paint};
@@ -37,6 +37,11 @@ pub fn slop_report(report: &SlopReport, source: Option<&str>, color: bool) -> St
         table.row(measure_row(measure));
     }
     let _ = write!(out, "\n{}", table.render());
+    for measure in &report.measures {
+        if let Some(note) = &measure.note {
+            let _ = writeln!(out, "{}: {note}", measure.name);
+        }
+    }
     for measure in report
         .measures
         .iter()
@@ -65,18 +70,18 @@ fn measure_row(measure: &SlopMeasure) -> [String; 6] {
         Some(score) => format!("{score:.2}"),
         None => "n/a".to_owned(),
     };
-    let count = match measure.score {
-        None => "-".to_owned(),
-        Some(_) if measure.kind == SlopMeasureKind::Ndmd => {
-            format!("{} {}", measure.units, measure.unit)
+    let count = match (measure.score, measure.plane) {
+        (None, _) => "-".to_owned(),
+        (Some(_), None) => format!("{} {}", measure.units, measure.unit),
+        (Some(_), Some(_)) => {
+            format!("{} of {} {}", measure.flagged, measure.units, measure.unit)
         }
-        Some(_) => format!("{} of {} {}", measure.flagged, measure.units, measure.unit),
     };
     let plane = match measure.plane {
-        SlopPlane::Structure => "structure",
-        SlopPlane::Argument => "argument",
-        SlopPlane::Artifacts => "artifacts",
-        SlopPlane::WordReuse => "word reuse",
+        Some(SlopPlane::Structure) => "structure",
+        Some(SlopPlane::Argument) => "argument",
+        Some(SlopPlane::Artifacts) => "artifacts",
+        None => "not scored",
     };
     [
         measure.name.clone(),
@@ -136,6 +141,7 @@ mod tests {
         let out = slop_report(&report, Some(source), false);
         assert!(out.starts_with("Slop score: "));
         assert!(out.contains("Cross-section references"));
+        assert!(out.contains("Word reuse distance (nDMD): Not part of the score."));
         assert!(out.contains("Evidence gap does not apply: no result table in the body."));
         assert!(out.contains(
             "1:1  Cross-section references  No other section refers to Section 1 (Introduction)."

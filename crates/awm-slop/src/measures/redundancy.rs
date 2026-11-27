@@ -95,6 +95,7 @@ pub fn measure(doc: &Document<'_>, sentences: &[Sentence]) -> Measured {
                 message: format!(
                     "Most of this sentence repeats text from {place}. Refer back to it or say what is new here."
                 ),
+                secondary: false,
             });
         }
     }

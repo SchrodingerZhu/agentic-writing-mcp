@@ -19,7 +19,6 @@ use std::io::{BufRead, BufReader};
 use awm_core::TextFormat;
 use awm_core::report::SlopMeasureKind;
 use awm_slop::measures::Measured;
-use awm_slop::reference;
 use rayon::prelude::*;
 use serde::Deserialize;
 
@@ -121,34 +120,15 @@ fn main() {
         ];
         mean(&planes)
     };
-    let without_ndmd =
-        |s: &Scored| awm_slop::aggregate(s.ours.iter().filter(|m| m.kind != SlopMeasureKind::Ndmd));
-    let (accuracy, n) = pairwise(&scored, &pairs, without_ndmd);
+    let (accuracy, n) = pairwise(&scored, &pairs, |s| s.aggregate);
     let (reference, _) = pairwise(&scored, &pairs, published_aggregate);
-    println!(
-        "{:<25} {accuracy:6.3}  {reference:9.3}  {n:5}",
-        "aggregate of the four"
-    );
+    println!("{:<25} {accuracy:6.3}  {reference:9.3}  {n:5}", "aggregate");
 
+    // nDMD is not part of the aggregate; here "ours" counts the pairs in
+    // which the AI-written paper has the higher nDMD.
     let ndmd = ours(SlopMeasureKind::Ndmd);
     let (accuracy, n) = pairwise(&scored, &pairs, ndmd);
     println!("{:<25} {accuracy:6.3}  {:>9}  {n:5}", "nDMD", "-");
-    let (accuracy, n) = pairwise(&scored, &pairs, |s| s.aggregate);
-    let with_published = |s: &Scored| {
-        let share = ndmd(s).map(|v| reference::human_share_below(SlopMeasureKind::Ndmd, v));
-        let get = |k: &str| s.published.get(k).copied().flatten();
-        mean(&[
-            mean(&[get("scislop_xsec_ref"), get("scislop_macro_redund")]),
-            get("scislop_citation"),
-            get("scislop_evidence_gap"),
-            share,
-        ])
-    };
-    let (reference, _) = pairwise(&scored, &pairs, with_published);
-    println!(
-        "{:<25} {accuracy:6.3}  {reference:9.3}  {n:5}",
-        "aggregate with nDMD"
-    );
     println!("\nquantiles (10, 25, 50, 75, 90 %) of our scores");
     let kinds = PUBLISHED
         .iter()
@@ -178,17 +158,6 @@ fn main() {
         println!(
             "{:<25} {role:<5} n={:3} {}",
             "aggregate",
-            values.len(),
-            quantiles(values)
-        );
-        let values: Vec<f64> = scored
-            .values()
-            .filter(|s| s.role == role)
-            .filter_map(without_ndmd)
-            .collect();
-        println!(
-            "{:<25} {role:<5} n={:3} {}",
-            "aggregate of the four",
             values.len(),
             quantiles(values)
         );

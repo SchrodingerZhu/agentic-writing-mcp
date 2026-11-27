@@ -106,7 +106,7 @@ fn slop_report() -> SlopReport {
         measures: vec![SlopMeasure {
             kind: SlopMeasureKind::CrossSectionReferences,
             name: "Cross-section references".into(),
-            plane: SlopPlane::Structure,
+            plane: Some(SlopPlane::Structure),
             score: Some(0.5),
             not_applicable: None,
             unit: "sections and labelled objects".into(),
@@ -114,6 +114,7 @@ fn slop_report() -> SlopReport {
             flagged: 1,
             weak: true,
             reference,
+            note: None,
         }],
         findings: vec![SlopFinding {
             measure: SlopMeasureKind::CrossSectionReferences,

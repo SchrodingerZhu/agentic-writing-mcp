@@ -15,7 +15,9 @@
 //!
 //! The authors found human text to score higher than text of older models.
 //! On the papers of the reference benchmark it is the other way round: the
-//! AI-written paper scores higher in about nine of ten pairs.
+//! AI-written paper scores higher in about nine of ten pairs. With its
+//! direction unsettled, the measure is shown for information and is not
+//! part of the score.
 
 use std::collections::HashMap;
 

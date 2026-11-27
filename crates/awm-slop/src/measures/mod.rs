@@ -38,6 +38,9 @@ impl Counts {
 pub struct Finding {
     pub range: Range<usize>,
     pub message: String,
+    /// Listed after the other findings, as a whole section that no other
+    /// section refers to.
+    pub secondary: bool,
 }
 
 /// The outcome of one measure on one paper.

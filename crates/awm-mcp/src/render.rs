@@ -7,7 +7,7 @@
 use std::fmt::Write;
 
 use awm_core::report::{
-    Decision, Ratings, ReviewPass, ReviewText, Severity, SlopMeasureKind, SlopReport, SteReport,
+    Decision, Ratings, ReviewPass, ReviewText, Severity, SlopReport, SteReport,
 };
 use awm_core::{ContextPlan, Job, JobError, JobResult, JobState, ReviewResult};
 
@@ -186,7 +186,7 @@ pub fn slop(report: &SlopReport) -> String {
                 if measure.weak {
                     text.push_str(" (weak: few units)");
                 }
-                if measure.kind == SlopMeasureKind::Ndmd {
+                if measure.plane.is_none() {
                     let _ = write!(text, " over {} {}", measure.units, measure.unit);
                 } else {
                     let _ = write!(
@@ -200,6 +200,9 @@ pub fn slop(report: &SlopReport) -> String {
                     "; median {:.2} human, {:.2} AI",
                     measure.reference.human.p50, measure.reference.ai.p50
                 );
+                if let Some(note) = &measure.note {
+                    let _ = writeln!(text, "  {note}");
+                }
             }
             (None, reason) => {
                 let _ = writeln!(

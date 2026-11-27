@@ -21,8 +21,8 @@ const fn quantiles(p: [f64; 5]) -> Quantiles {
 
 /// The aggregate score.
 pub const AGGREGATE: SlopReference = SlopReference {
-    human: quantiles([0.2649, 0.3602, 0.4923, 0.5829, 0.6498]),
-    ai: quantiles([0.5554, 0.6569, 0.7504, 0.8082, 0.8346]),
+    human: quantiles([0.2273, 0.2972, 0.5185, 0.6031, 0.6565]),
+    ai: quantiles([0.4252, 0.5364, 0.6843, 0.7538, 0.7921]),
 };
 
 /// The scores of a measure.
@@ -53,15 +53,4 @@ pub fn measure(kind: SlopMeasureKind) -> SlopReference {
         human: quantiles(human),
         ai: quantiles(ai),
     }
-}
-
-/// The share of the benchmark's human-written papers that score below
-/// `value`, taking their scores as normally distributed with the median and
-/// the interquartile range of the reference. For a normal distribution
-/// Φ(z) ≈ σ(1.702 z), and the interquartile range is 1.349 standard
-/// deviations.
-pub fn human_share_below(kind: SlopMeasureKind, value: f64) -> f64 {
-    let human = measure(kind).human;
-    let z = 1.349 * (value - human.p50) / (human.p75 - human.p25);
-    1.0 / (1.0 + (-1.702 * z).exp())
 }

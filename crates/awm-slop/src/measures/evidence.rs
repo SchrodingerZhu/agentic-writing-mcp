@@ -40,6 +40,7 @@ pub fn measure(doc: &Document<'_>) -> Measured {
                       failure case, for example in a listing or a figure captioned as an \
                       example."
                 .to_owned(),
+            secondary: false,
         }]
     };
     Measured {

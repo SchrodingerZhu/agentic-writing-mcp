@@ -11,13 +11,13 @@ concrete example.
 
 Four measures come from Oh et al., "Science or Slop?" (2026), which also
 publishes SciSlopBench: 390 papers by AI research agents, each paired with a
-human-written paper on the same topic. A fifth measure, the word reuse
-distance, comes from Wang, Ding and He, "Ranking Human and LLM Texts Using
-Locality Statistics" (2026). This page derives each measure from its
-definition.
+human-written paper on the same topic. The report also shows the word reuse
+distance of Wang, Ding and He, "Ranking Human and LLM Texts Using Locality
+Statistics" (2026), for information; it is not part of the score. This page
+derives each measure from its definition.
 
-Every measure counts *units* of a paper, such as sentences, and its score is
-the share of the units that show the pattern:
+Each of the four measures counts *units* of a paper, such as sentences, and
+its score is the share of the units that show the pattern:
 
     s = flagged units / units.
 
@@ -159,7 +159,7 @@ since examples are often placed there.
 
 ## Word reuse distance (nDMD)
 
-The fifth measure looks at the words themselves. Take the words of the body
+This measure looks at the words themselves. Take the words of the body
 w₁ … wₙ, in lower case. The *reuse distance* of a word that occurred before
 is the number of distinct words from its previous occurrence up to and
 including itself. In "the cat saw the dog", the second "the" has the
@@ -181,26 +181,26 @@ distinct words to lie between two uses of a word. To compare papers of
 different lengths, the measure is the mean nDMD over consecutive windows of
 500 words of the body prose; a body shorter than 500 words gets none.
 
-Wang, Ding and He found that human text scores higher than text of the
-models they tested, such as ChatGPT, Davinci003, BLOOMz and FLAN-T5. On
-SciSlopBench it is the other way round: the AI-written paper has the higher
-nDMD in 91 % of the pairs, in 99 % of the 143 pairs from the FARS agent,
-whose papers come with their LaTeX source, and in 86 % of the 247 pairs from
-Agents4Science 2025, most of which were reconstructed from PDF. The
-human-written papers return to the same terms, symbols and names sooner than
-the agents do. The report therefore treats a higher nDMD as more like the
-AI-written papers. This direction rests on this one benchmark.
+Which way nDMD points is unsettled. Wang, Ding and He found that human text
+scores higher than text of the models they tested, such as ChatGPT,
+Davinci003, BLOOMz and FLAN-T5. On SciSlopBench it is the other way round:
+the AI-written paper has the higher nDMD in 91 % of the pairs, in 99 % of
+the 143 pairs from the FARS agent, whose papers come with their LaTeX
+source, and in 86 % of the 247 pairs from Agents4Science 2025, most of
+which were reconstructed from PDF. Single papers outside the benchmark go
+either way. A measure whose direction depends on the data cannot score a
+paper, so the report shows nDMD with the benchmark's quantiles and leaves
+it out of the aggregate.
 
 ## The aggregate score
 
-The measures belong to *planes*, which group what they look at:
+The four measures belong to *planes*, which group what they look at:
 
 | Plane | Measures |
 |---|---|
 | Structure | cross-section references, macro redundancy |
 | Argument | citation isolation |
 | Artifacts | evidence gap |
-| Word reuse | nDMD |
 
 The aggregate averages the scores within each plane, then averages the
 planes. With J_k(p) the measures of plane k that apply to paper p, and K(p)
@@ -210,15 +210,6 @@ the planes with at least one,
 
 Averaging the planes first keeps the two structure measures from counting
 twice as much as the others.
-
-nDMD is not a share, so before averaging it becomes one: the share of the
-benchmark's human-written papers with a lower nDMD. It uses the median m and
-the interquartile range q of those papers' scores and takes them as normally
-distributed. For a normal distribution, the interquartile range is 1.349
-standard deviations, and the distribution function Φ is close to the
-logistic function, Φ(z) ≈ σ(1.702 z). So
-
-    s_nDMD = σ(1.702 · 1.349 · (nDMD − m) / q).
 
 ## Reference values
 
@@ -240,8 +231,8 @@ computes them.
 | | AI | 1 | 1 | 1 | 1 | 1 |
 | nDMD | human | 7.63 | 7.96 | 8.25 | 8.60 | 8.89 |
 | | AI | 8.60 | 8.94 | 9.19 | 9.49 | 9.86 |
-| Aggregate | human | 0.26 | 0.36 | 0.49 | 0.58 | 0.65 |
-| | AI | 0.56 | 0.66 | 0.75 | 0.81 | 0.83 |
+| Aggregate | human | 0.23 | 0.30 | 0.52 | 0.60 | 0.66 |
+| | AI | 0.43 | 0.54 | 0.68 | 0.75 | 0.79 |
 
 Since the benchmark texts stop before the appendix, a paper whose only
 examples are in its appendix has an evidence gap of 1 here. With their
@@ -262,19 +253,14 @@ half.
 | Macro redundancy | 0.717 | 0.723 | 0.983 |
 | Citation isolation | 0.792 | 0.793 | 0.997 |
 | Evidence gap | 0.638 | 0.764 | 0.732 |
-| nDMD | 0.908 | | |
-| Aggregate of the four | 0.817 | 0.877 | |
-| Aggregate with nDMD | 0.921 | | |
+| Aggregate | 0.817 | 0.877 | |
+| nDMD, higher in the AI paper | 0.908 | | |
 
 The first three measures agree with the published scores on nearly every
 paper. The published evidence gap was measured with the appendix, which the
 benchmark texts leave out: 74 human-written papers show their examples only
-in the appendix, and that accounts for almost all of the difference. Adding
-nDMD as a fourth plane raises the pairwise accuracy of the aggregate from
-0.817 to 0.921. Taking the median and the spread of the human-written
-papers from one half of the pairs and testing on the other half gives 0.91
-and 0.93, so the gain does not come from fitting the values to the pairs
-they are tested on.
+in the appendix, and that accounts for almost all of the difference, in the
+evidence gap and in the aggregate.
 
 ## Limits
 

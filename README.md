@@ -10,10 +10,9 @@ Protocol (MCP). The checks run asynchronously as jobs on a small cluster:
 - **Slop score.** Scores how much a paper looks like the papers of AI
   research agents, against human-written and AI-written papers of a
   benchmark: references between sections, text repeated from earlier
-  sections, citations that relate no works, results without a concrete
-  example, and how far apart repeated words are. Findings point at the
-  sections, objects and sentences concerned. See
-  [docs/metrics.md](docs/metrics.md).
+  sections, citations that relate no works, and results without a concrete
+  example. Findings point at the sections, objects and sentences concerned.
+  See [docs/metrics.md](docs/metrics.md).
 - **Paper review.** Reviews a paper with the DeepReviewer model. Papers that
   do not fit the model context come back with a table of sections and their
   token counts, so that the agent can leave out or condense sections.
@@ -204,7 +203,7 @@ are in [nix/module.nix](nix/module.nix).
 | `wireguard.*` | The WireGuard interface, its peers, and the firewall rules that open the server port on that interface only. |
 | `server.enable`, `server.listen`, `server.steSpecFile` | The job server, its TCP address, and your copy of the ASD-STE100 PDF. |
 | `gateway.enable`, `gateway.serverAddress` | The gateway of a host without the server. |
-| `worker.cpu.*` | The CPU worker: `serverAddress`, `nodeName`, `slots`. |
+| `worker.cpu.*` | The CPU worker: `serverAddress`, `nodeName`, `slots.ste`, `slots.slop`. |
 | `worker.gpu.*` | The GPU worker: `backend` (`rocm`, `vulkan` or `cuda`), `serverAddress`, `nodeName`, `hfTokenFile`, `memoryBudget`. |
 | `mcp.users`, `mcp.client` | Users for whom `awm mcp install` runs at login, and the agents to register (`claude`, `codex` or `all`). |
 | `*.settings` | Further keys of the component's TOML file. |

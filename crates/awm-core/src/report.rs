@@ -92,8 +92,6 @@ pub enum SlopPlane {
     Argument,
     /// What the paper shows as evidence.
     Artifacts,
-    /// How far apart the repeated words of the text are.
-    WordReuse,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -110,7 +108,7 @@ pub enum SlopMeasureKind {
     EvidenceGap,
     /// Normalized data movement distance (nDMD) of the words, the mean over
     /// windows of 500 words: how many distinct words lie between a word and
-    /// its previous use. The AI-written papers of the benchmark score higher.
+    /// its previous use. Shown for information; it is not part of the score.
     Ndmd,
 }
 
@@ -137,10 +135,13 @@ pub struct SlopReference {
 pub struct SlopMeasure {
     pub kind: SlopMeasureKind,
     pub name: String,
-    pub plane: SlopPlane,
-    /// The score; absent when the measure does not apply. A share of the
-    /// counted units from 0 to 1, except for `ndmd`. Higher is more like the
-    /// AI-written papers.
+    /// The plane of the measure in the aggregate score; absent for a measure
+    /// shown for information only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plane: Option<SlopPlane>,
+    /// The score; absent when the measure does not apply. For a measure in
+    /// the aggregate, a share of the counted units from 0 to 1, where higher
+    /// is more like the AI-written papers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub score: Option<f64>,
     /// Why the measure does not apply.
@@ -155,6 +156,9 @@ pub struct SlopMeasure {
     /// Too few units for the score to mean much.
     pub weak: bool,
     pub reference: SlopReference,
+    /// How to read the score, for a measure shown for information.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// A flagged unit, such as a sentence or a figure.
@@ -171,14 +175,14 @@ pub struct SlopFinding {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SlopReport {
     /// The aggregate score from 0 to 1: the mean over the planes of the mean
-    /// of each plane's measures that apply, with `ndmd` as the share of the
-    /// benchmark's human-written papers that score lower. Higher is more
-    /// like the AI-written papers. Absent when no measure applies.
+    /// of each plane's measures that apply. Higher is more like the
+    /// AI-written papers. Absent when no measure applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub score: Option<f64>,
     pub reference: SlopReference,
     pub measures: Vec<SlopMeasure>,
-    /// Flagged units in text order.
+    /// Flagged units in text order, with whole sections that no other
+    /// section refers to last.
     pub findings: Vec<SlopFinding>,
 }
 

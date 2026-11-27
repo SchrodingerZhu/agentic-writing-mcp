@@ -12,10 +12,11 @@
 //!   examples.
 //!
 //! Each score is the share of the measure's units that show the pattern.
-//! A fifth measure, the [nDMD](measures::ndmd) of the words after Wang,
-//! Ding and He (2026), forms a plane of its own. The aggregate averages the
-//! measures of each plane and then the planes that apply. [`reference`]
-//! holds where the papers of the authors' benchmark score.
+//! The aggregate averages the measures of each plane and then the planes
+//! that apply. [`reference`] holds where the papers of the authors'
+//! benchmark score. The [nDMD](measures::ndmd) of the words, after Wang,
+//! Ding and He (2026), is shown for information and is not part of the
+//! score.
 
 pub mod document;
 pub mod latex;
@@ -110,15 +111,25 @@ fn body_words<'s>(doc: &Document<'_>, sentences: &'s [text::Sentence]) -> Vec<&'
         .collect()
 }
 
-pub fn plane(kind: SlopMeasureKind) -> SlopPlane {
+/// The plane of a measure in the aggregate; none for nDMD, which is shown
+/// for information only.
+pub fn plane(kind: SlopMeasureKind) -> Option<SlopPlane> {
     match kind {
         SlopMeasureKind::CrossSectionReferences | SlopMeasureKind::MacroRedundancy => {
-            SlopPlane::Structure
+            Some(SlopPlane::Structure)
         }
-        SlopMeasureKind::CitationIsolation => SlopPlane::Argument,
-        SlopMeasureKind::EvidenceGap => SlopPlane::Artifacts,
-        SlopMeasureKind::Ndmd => SlopPlane::WordReuse,
+        SlopMeasureKind::CitationIsolation => Some(SlopPlane::Argument),
+        SlopMeasureKind::EvidenceGap => Some(SlopPlane::Artifacts),
+        SlopMeasureKind::Ndmd => None,
     }
+}
+
+/// How to read a measure shown for information.
+fn note(kind: SlopMeasureKind) -> Option<&'static str> {
+    (kind == SlopMeasureKind::Ndmd).then_some(
+        "Not part of the score. Its direction is unsettled: its authors found human text to \
+         score higher, but on the benchmark the AI-written papers do.",
+    )
 }
 
 pub fn name(kind: SlopMeasureKind) -> &'static str {
@@ -142,18 +153,16 @@ fn unit(kind: SlopMeasureKind) -> &'static str {
 }
 
 /// The mean over the planes of the mean of each plane's scores, over the
-/// measures that apply. The nDMD enters as the share of the benchmark's
-/// human-written papers with a lower nDMD.
+/// measures that apply; measures without a plane do not count.
 pub fn aggregate<'m>(measures: impl IntoIterator<Item = &'m Measured>) -> Option<f64> {
     let mut planes: Vec<(SlopPlane, f64, usize)> = Vec::new();
     for measure in measures {
-        let Some(mut score) = measure.score() else {
+        let Some(score) = measure.score() else {
             continue;
         };
-        if measure.kind == SlopMeasureKind::Ndmd {
-            score = reference::human_share_below(measure.kind, score);
-        }
-        let plane = plane(measure.kind);
+        let Some(plane) = plane(measure.kind) else {
+            continue;
+        };
         match planes.iter_mut().find(|(p, _, _)| *p == plane) {
             Some((_, sum, count)) => {
                 *sum += score;
@@ -176,18 +185,22 @@ pub fn aggregate<'m>(measures: impl IntoIterator<Item = &'m Measured>) -> Option
 pub fn score(spec: &SlopSpec) -> SlopReport {
     let analysis = analyze(&spec.text, spec.format);
     let lines = LineIndex::new(&spec.text);
-    let mut findings: Vec<SlopFinding> = analysis
+    let mut findings: Vec<(bool, SlopFinding)> = analysis
         .measures
         .iter()
         .flat_map(|m| {
-            m.findings.iter().map(|f| SlopFinding {
-                measure: m.kind,
-                span: lines.span(f.range.clone()),
-                message: f.message.clone(),
+            m.findings.iter().map(|f| {
+                let finding = SlopFinding {
+                    measure: m.kind,
+                    span: lines.span(f.range.clone()),
+                    message: f.message.clone(),
+                };
+                (f.secondary, finding)
             })
         })
         .collect();
-    findings.sort_by_key(|f| (f.span.start_byte, f.span.end_byte));
+    findings.sort_by_key(|(secondary, f)| (*secondary, f.span.start_byte, f.span.end_byte));
+    let findings = findings.into_iter().map(|(_, f)| f).collect();
     let measures = analysis
         .measures
         .iter()
@@ -207,6 +220,7 @@ pub fn score(spec: &SlopSpec) -> SlopReport {
                 flagged: u32::try_from(flagged).unwrap_or(u32::MAX),
                 weak,
                 reference: reference::measure(m.kind),
+                note: note(m.kind).map(str::to_owned),
             }
         })
         .collect();
@@ -280,7 +294,8 @@ mod tests {
             .unwrap();
         assert_eq!(
             figure.message,
-            "Figure 1 (fig:a) is referred to only inside Section 2 (Method); no other section uses it."
+            "Figure 1 (fig:a) is referred to only inside Section 2 (Method); refer to it where \
+             another section relies on it."
         );
         assert_eq!((figure.span.line, figure.span.col), (6, 35));
         assert!(report.score.is_some());

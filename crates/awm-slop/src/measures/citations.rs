@@ -70,6 +70,7 @@ pub fn measure(doc: &Document<'_>, paragraphs: &[Paragraph]) -> Measured {
                     message: "This sentence cites one work and relates it to no other work. \
                               Compare it with, or group it with, related work."
                         .to_owned(),
+                    secondary: false,
                 });
             }
         }

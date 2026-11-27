@@ -18,7 +18,7 @@ use awm_core::report::SlopMeasureKind;
 use regex::Regex;
 
 use super::{Counts, Finding, Measured, STOP_WORDS};
-use crate::document::{Document, Label, ObjectKind, Role};
+use crate::document::{Document, Label, Role};
 use crate::text::Sentence;
 
 const KIND: SlopMeasureKind = SlopMeasureKind::CrossSectionReferences;
@@ -342,12 +342,12 @@ fn content_words(text: &str) -> HashSet<String> {
 fn finding(doc: &Document<'_>, object: &Object<'_>, local: usize) -> Finding {
     let home = &doc.sections[object.home];
     let Some(label) = object.label else {
+        // Whether a section should be referred to depends on the section;
+        // nobody refers back to an introduction, so there is no advice.
         return Finding {
             range: home.heading.clone(),
-            message: format!(
-                "No other section refers to {}. Point to it where later sections build on it.",
-                home.describe()
-            ),
+            message: format!("No other section refers to {}.", home.describe()),
+            secondary: true,
         };
     };
     let name = if object.subsection {
@@ -358,11 +358,9 @@ fn finding(doc: &Document<'_>, object: &Object<'_>, local: usize) -> Finding {
     let name = capitalize(&name);
     let message = if local > 0 {
         format!(
-            "{name} is referred to only inside {}; no other section uses it.",
+            "{name} is referred to only inside {}; refer to it where another section relies on it.",
             home.describe()
         )
-    } else if label.kind == ObjectKind::Equation || label.kind == ObjectKind::Other {
-        format!("{name} in {} is never referred to.", home.describe())
     } else {
         format!(
             "{name} in {} is never referred to; refer to it where the text relies on it.",
@@ -372,6 +370,7 @@ fn finding(doc: &Document<'_>, object: &Object<'_>, local: usize) -> Finding {
     Finding {
         range: label.at.clone(),
         message,
+        secondary: false,
     }
 }
 

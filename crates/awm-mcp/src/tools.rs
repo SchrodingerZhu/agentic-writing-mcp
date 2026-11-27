@@ -169,8 +169,8 @@ pub fn definitions() -> Vec<Tool> {
             "Score how much a paper's structure looks like that of AI-written papers, compared \
              with human-written and AI-written papers of a benchmark: references between \
              sections, text repeated from earlier sections, citations that relate no works, \
-             results without a concrete example, and how far apart repeated words are. Returns \
-             an aggregate score and each measure with the benchmark's medians, and points at \
+             and results without a concrete example. Returns an aggregate score and each \
+             measure with the benchmark's medians, and points at \
              the flagged sections, objects and sentences by line and column. LaTeX is preferred, \
              with every \\input inlined; Markdown and plain text get the measures their markup \
              allows. Starts a job; wait for it with get_job.",
