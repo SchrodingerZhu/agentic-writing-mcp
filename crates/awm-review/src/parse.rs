@@ -76,6 +76,8 @@ impl ParsedReview {
 
 /// Parses a review from model output. Missing parts stay empty.
 pub fn parse_review(output: &str) -> ParsedReview {
+    let normalized = normalize_headings(output);
+    let output: &str = &normalized;
     let meta_block = boxed_block(output, "boxed_review");
     let mut parsed = ParsedReview {
         has_review_block: meta_block.is_some(),
@@ -94,12 +96,24 @@ pub fn parse_review(output: &str) -> ParsedReview {
             .filter_map(|(_, text)| parse_decision(text))
             .last();
     }
-    if let Some(block) = boxed_block(output, "boxed_simreviewers") {
-        parsed.reviews = split_reviewers(block)
-            .into_iter()
-            .map(|part| parse_fields(part).0)
-            .collect();
+    let sim_block = boxed_block(output, "boxed_simreviewers");
+    let mut parts = sim_block.map(reviewer_sections).unwrap_or_default();
+    if parts.is_empty() {
+        // The model sometimes writes the reviewers before the blocks and puts
+        // its self-verification into `\boxed_simreviewers{}`.
+        let first_block = ["\\boxed_simreviewers{", "\\boxed_review{"]
+            .iter()
+            .filter_map(|marker| output.find(marker))
+            .min()
+            .unwrap_or(output.len());
+        parts = reviewer_sections(&output[..first_block]);
     }
+    if parts.is_empty()
+        && let Some(block) = sim_block.filter(|block| !block.trim().is_empty())
+    {
+        parts.push(block);
+    }
+    parsed.reviews = parts.into_iter().map(|part| parse_fields(part).0).collect();
     if !parsed.has_review_block && parsed.reviews.is_empty() {
         // The model sometimes leaves out the opening `\boxed_review{` (it
         // still writes the closing brace) and writes the fields directly.
@@ -256,25 +270,27 @@ fn parse_decision(text: &str) -> Option<Decision> {
 
 /// Splits the simulated reviewers' block at its `## Reviewer N` lines. Text
 /// before the first such line is not part of any review.
-fn split_reviewers(block: &str) -> Vec<&str> {
+/// The sections of `text` under `Reviewer N` headings; empty when there are
+/// none.
+fn reviewer_sections(text: &str) -> Vec<&str> {
     static REVIEWER: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?m)^##[ \t]+Reviewer[ \t]+\d+[^\n]*$").unwrap());
-    let starts: Vec<_> = REVIEWER.find_iter(block).collect();
-    if starts.is_empty() {
-        return if block.trim().is_empty() {
-            Vec::new()
-        } else {
-            vec![block]
-        };
-    }
+        LazyLock::new(|| Regex::new(r"(?m)^#{1,4}[ \t]+\**Reviewer[ \t]+\d+\**[^\n]*$").unwrap());
+    let starts: Vec<_> = REVIEWER.find_iter(text).collect();
     starts
         .iter()
         .enumerate()
         .map(|(i, m)| {
-            let end = starts.get(i + 1).map_or(block.len(), |next| next.start());
-            &block[m.end()..end]
+            let end = starts.get(i + 1).map_or(text.len(), |next| next.start());
+            &text[m.end()..end]
         })
         .collect()
+}
+
+/// The model sometimes writes headings with `%%` instead of `##`; read them
+/// as `##`.
+fn normalize_headings(output: &str) -> std::borrow::Cow<'_, str> {
+    static PERCENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^%%([ \t])").unwrap());
+    PERCENT.replace_all(output, "##$1")
 }
 
 /// Mean ratings of the simulated reviewers; each mean skips reviewers
@@ -488,5 +504,31 @@ Reject
         );
         assert_eq!(result.meta_review.ratings.rating, Some(3.0));
         assert_eq!(result.decision, Some(Decision::Reject));
+    }
+
+    #[test]
+    fn reviewers_before_the_blocks_are_found() {
+        let output = "Thinking first.\n\n%% Reviewer 1\n\n%% Summary\n\nFirst view.\n\n\
+                      %% Rating\n\n6\n\n%% Reviewer 2\n\n## Summary\n\nSecond view.\n\n\
+                      ## Rating\n\n4\n\n## Reviewer 3\n\n### Summary\n\nThird view.\n\n\
+                      ### Rating\n\n5\n\n\\boxed_simreviewers{\n## Checking the weaknesses\n\nAll hold.\n}\n\n\
+                      \\boxed_review{\n## Summary:\n\nMeta.\n\n## Rating:\n\n5\n\n## Decision:\n\nAccept\n}";
+        let result = parse(output, ReviewMode::Standard, ReviewPass::Final).unwrap();
+        let summaries: Vec<_> = result
+            .reviews
+            .iter()
+            .map(|r| r.summary.as_deref())
+            .collect();
+        assert_eq!(
+            summaries,
+            [
+                Some("First view."),
+                Some("Second view."),
+                Some("Third view.")
+            ]
+        );
+        assert_eq!(result.ratings.rating, Some(5.0));
+        assert_eq!(result.meta_review.summary.as_deref(), Some("Meta."));
+        assert_eq!(result.decision, Some(Decision::Accept));
     }
 }
