@@ -38,12 +38,12 @@ runCommand "agentic-writing-user-services"
   {
     cpu = unit {
       role = "cpu";
-      description = "agentic-writing-mcp worker for STE checks";
+      description = "agentic-writing-mcp worker for STE checks and slop scores";
       worker = cpuWorker;
     };
     gpu = unit {
       role = "gpu";
-      description = "agentic-writing-mcp worker for slop scoring and paper reviews";
+      description = "agentic-writing-mcp worker for paper reviews";
       worker = gpuWorker;
     };
     passAsFile = [

@@ -39,13 +39,6 @@ let
     ];
   };
 
-  # Environment through which awm-llama finds the headers and the library of
-  # a llama.cpp build.
-  llamaEnv = llama: {
-    LLAMA_CPP_INCLUDE = "${lib.getDev llama}/include";
-    LLAMA_CPP_LIB = "${lib.getLib llama}/lib";
-  };
-
   # Attributes shared by every derivation built from the workspace.
   common = {
     inherit src;
@@ -95,13 +88,11 @@ let
     }
   );
 
-  # The worker. GPU variants override `features` (for example
-  # `[ "gpu" "link" ]`), `llama-cpp` with the matching backend, and
+  # The worker. The GPU build overrides `features` with `[ "gpu" ]` and
   # `pnameSuffix`.
   awm-worker = lib.makeOverridable (
     {
       features ? [ ],
-      llama-cpp ? null,
       pnameSuffix ? "",
     }:
     rustPlatform.buildRustPackage (
@@ -116,10 +107,6 @@ let
           "--features"
           (lib.concatStringsSep "," features)
         ];
-        nativeBuildInputs =
-          common.nativeBuildInputs ++ lib.optionals (llama-cpp != null) [ rustPlatform.bindgenHook ];
-        buildInputs = common.buildInputs ++ lib.optionals (llama-cpp != null) [ llama-cpp ];
-        env = common.env // lib.optionalAttrs (llama-cpp != null) (llamaEnv llama-cpp);
         meta = common.meta // {
           description = "Worker of agentic-writing-mcp";
           mainProgram = "awm-worker";
@@ -138,7 +125,6 @@ let
         name = "llama-cpp-converter-${version}";
         inherit (llama-cpp) src;
         patches = [
-          ./patches/convert-falcon-multi-query-kv-heads.patch
           ./patches/convert-deepreviewer-pre-tokenizer.patch
         ];
       };
@@ -178,9 +164,14 @@ let
         ln -s ${lib.getExe' llama-cpp "llama-quantize"} $out/bin/llama-quantize
       '';
 
-  # A worker that links `llama` and finds its `llama-server` and the model
-  # tools on PATH. `launcher` is a program that runs the worker, such as
-  # nixglhost.
+  # The GPU worker binary, the same for every backend.
+  gpuWorkerUnwrapped = awm-worker.override {
+    features = [ "gpu" ];
+    pnameSuffix = "-gpu";
+  };
+
+  # The GPU worker with the `llama-server` of `llama` and the model tools on
+  # PATH. `launcher` is a program that runs the worker, such as nixglhost.
   gpuWorker =
     {
       backend,
@@ -188,14 +179,7 @@ let
       launcher ? null,
     }:
     let
-      unwrapped = awm-worker.override {
-        features = [
-          "gpu"
-          "link"
-        ];
-        llama-cpp = llama;
-        pnameSuffix = "-${backend}";
-      };
+      unwrapped = gpuWorkerUnwrapped;
       path = lib.makeBinPath [
         llama
         model-tools
@@ -241,17 +225,14 @@ let
   };
 
   # Runs `command` in the workspace with the vendored dependencies, for
-  # checks that produce no output. The checks link the CPU build of llama.cpp
-  # so that they cover the bindings too.
+  # checks that produce no output.
   cargoCheck =
     name: tools: command:
     rustPlatform.buildRustPackage (
       common
       // {
         pname = "awm-${name}";
-        nativeBuildInputs = common.nativeBuildInputs ++ [ rustPlatform.bindgenHook ] ++ tools;
-        buildInputs = common.buildInputs ++ [ llama-cpp ];
-        env = common.env // llamaEnv llama-cpp;
+        nativeBuildInputs = common.nativeBuildInputs ++ tools;
         auditable = false;
         buildPhase = ''
           runHook preBuild
@@ -271,11 +252,11 @@ in
     ;
   checks = {
     clippy = cargoCheck "clippy" [ clippy ] ''
-      cargo clippy --offline --workspace --all-targets --features awm-worker/link -- -D warnings
+      cargo clippy --offline --workspace --all-targets --features awm-worker/gpu -- -D warnings
     '';
     # The HTTP clients load the system's CA certificates when they are built.
     tests = cargoCheck "tests" [ cacert ] ''
-      cargo test --offline --workspace --features awm-worker/link
+      cargo test --offline --workspace --features awm-worker/gpu
     '';
   };
 }

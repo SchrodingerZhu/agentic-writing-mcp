@@ -86,15 +86,11 @@
               rust-analyzer
               protobuf
               pkg-config
-              rustPlatform.bindgenHook
               llama-cpp
-              (lib.getDev llama-cpp)
               pandoc
               zstd
             ];
             PROTOC = pkgs.lib.getExe pkgs.protobuf;
-            LLAMA_CPP_INCLUDE = "${pkgs.lib.getDev llama-cpp}/include";
-            LLAMA_CPP_LIB = "${pkgs.lib.getLib llama-cpp}/lib";
           };
         }
       );

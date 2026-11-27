@@ -398,7 +398,7 @@ in
     };
 
     worker.cpu = {
-      enable = mkEnableOption "the CPU worker, which runs ASD-STE100 checks";
+      enable = mkEnableOption "the CPU worker, which runs ASD-STE100 checks and slop scores";
       serverAddress = serverAddressOption;
       nodeName = nodeNameOption;
       slots = mkOption {
@@ -410,7 +410,7 @@ in
     };
 
     worker.gpu = {
-      enable = mkEnableOption "the GPU worker, which runs slop scoring and paper reviews";
+      enable = mkEnableOption "the GPU worker, which runs paper reviews";
       backend = mkOption {
         type = types.enum [
           "rocm"
