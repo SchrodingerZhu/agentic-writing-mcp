@@ -26,18 +26,19 @@ The measures in crates/awm-slop (cross-section references, macro
 redundancy, citation isolation and evidence gap, and their aggregate) are
 implemented from their descriptions in Oh et al., "Science or Slop?",
 arXiv:2610.00531, licensed under CC BY 4.0
-(https://creativecommons.org/licenses/by/4.0/). Their behaviour was checked
-against the per-paper scores that the authors publish for SciSlopBench, and
-the reference quantiles in crates/awm-slop/src/reference.rs were derived by
-scoring that benchmark. The short lists of section-title patterns,
-abbreviations, stop words, environment names and caption phrases that the
-measures match were chosen to reproduce those scores. No code or data from
-the authors' repositories is included.
+(https://creativecommons.org/licenses/by/4.0/). The short lists of
+section-title patterns, abbreviations, stop words, environment names and
+caption phrases that the measures match were adapted from the authors' code
+(https://github.com/yerimoh/ScientificSlop), which states no licence, to
+reproduce the per-paper scores the authors publish for SciSlopBench. No
+other code and no data from that repository is included. The reference
+quantiles in crates/awm-slop/src/reference.rs were derived by scoring the
+SciSlopBench papers with this implementation.
 
 The word reuse distance (nDMD) in crates/awm-slop/src/measures/ndmd.rs is
 implemented from its description in Wang, Ding and He, "Ranking Human and
 LLM Texts Using Locality Statistics", Findings of EACL 2026, licensed under
-CC BY 4.0.
+CC BY 4.0. No code from its authors is included.
 
 awm-review works with the DeepReviewer models of the CycleResearcher /
 DeepReviewer project (https://github.com/zhu-minjun/Researcher). The reviewer
