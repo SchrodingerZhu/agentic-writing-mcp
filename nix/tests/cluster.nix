@@ -174,9 +174,9 @@ in
 
 
     def wait_connected():
-        retry(lambda _: worker_status()["connected"], timeout=120)
+        retry(lambda _: worker_status()["connected"], timeout_seconds=120)
         # The gateway reaches the server again.
-        retry(lambda _: client.execute("runuser -u alice -- awm jobs --json")[0] == 0, timeout=120)
+        retry(lambda _: client.execute("runuser -u alice -- awm jobs --json")[0] == 0, timeout_seconds=120)
 
 
     def reboot(machine, power_loss):
@@ -235,7 +235,7 @@ in
     with subtest("reboots while jobs are queued and running"):
         status = control({"request": "apply", "action": {"action": "resume"}})
         assert status["state"] == {"state": "online"}, status
-        retry(lambda _: "running" in states(ids).values() or "completed" in states(ids).values(), timeout=120)
+        retry(lambda _: "running" in states(ids).values() or "completed" in states(ids).values(), timeout_seconds=120)
         shuffled_reboots(rng, power_loss=False)
         ids += [submit(job) for job in range(7, 11)]
         shuffled_reboots(rng, power_loss=True)
@@ -246,7 +246,7 @@ in
             assert not set(current.values()) & {"failed", "cancelled"}, current
             return set(current.values()) == {"completed"}
 
-        retry(all_completed, timeout=900)
+        retry(all_completed, timeout_seconds=900)
         final = {job_id: show(job_id) for job_id in ids}
         for job_id, job in final.items():
             assert job["state"] == {"status": "completed", "cached": False}, job
