@@ -311,11 +311,20 @@ fn classify_title(title: &str) -> Option<SectionKind> {
     let lower = title.trim().to_lowercase();
     let stripped = NUMBERING.replace(&lower, "");
     let t = stripped.trim();
-    if t.starts_with("reference")
-        || t.starts_with("bibliography")
-        || t == "works cited"
-        || t == "literature cited"
-    {
+    // Whole titles only: "Reference-counted runtimes" is a section of the
+    // paper, not its reference list.
+    let bare = t.trim_end_matches(|c: char| c.is_ascii_punctuation() || c.is_whitespace());
+    if matches!(
+        bare,
+        "references"
+            | "reference"
+            | "reference list"
+            | "references cited"
+            | "references and notes"
+            | "bibliography"
+            | "works cited"
+            | "literature cited"
+    ) {
         Some(SectionKind::References)
     } else if t.starts_with("acknowledg") {
         Some(SectionKind::Acknowledgments)
@@ -592,6 +601,14 @@ mod tests {
         );
         assert!(sections[5].text.starts_with("\\begin{thebibliography}"));
         assert_eq!(sections[5].heading_len, 0);
+    }
+
+    #[test]
+    fn only_whole_titles_name_the_references() {
+        assert_eq!(classify_title("References"), Some(SectionKind::References));
+        assert_eq!(classify_title("7 Bibliography."), Some(SectionKind::References));
+        assert_eq!(classify_title("Reference-counted functional runtimes."), None);
+        assert_eq!(classify_title("References to prior designs"), None);
     }
 
     #[test]

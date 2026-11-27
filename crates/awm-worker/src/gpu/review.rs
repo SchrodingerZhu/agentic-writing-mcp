@@ -20,7 +20,7 @@ use crate::executors::{ContextPlanner, Executor, ProgressSink};
 /// Version of how results are computed from the models: prose extraction,
 /// aggregation and parsing. Reported with the model ids, which go into the
 /// cache key, so a change here invalidates cached results.
-const ANALYSIS_VERSION: &str = "review-analysis-2";
+const ANALYSIS_VERSION: &str = "review-analysis-3";
 /// Name of the reviewer backend in the residency.
 pub const REVIEWER: &str = "reviewer";
 
