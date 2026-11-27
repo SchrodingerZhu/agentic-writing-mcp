@@ -21,11 +21,14 @@ mod link {
         println!("cargo:rerun-if-changed={}", header.display());
         println!("cargo:rustc-link-search=native={}", lib.display());
         println!("cargo:rustc-link-lib=dylib=llama");
+        // `ggml_backend_load_all` lives in libggml.
+        println!("cargo:rustc-link-lib=dylib=ggml");
 
         let bindings = bindgen::Builder::default()
             .header(header.display().to_string())
             .clang_arg(format!("-I{}", include.display()))
             .allowlist_function("llama_.*")
+            .allowlist_function("ggml_backend_load_all")
             .allowlist_type("llama_.*")
             .allowlist_var("LLAMA_.*")
             .prepend_enum_name(false)

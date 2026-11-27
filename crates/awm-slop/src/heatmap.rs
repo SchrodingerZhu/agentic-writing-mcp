@@ -263,6 +263,7 @@ mod tests {
             offsets: vec![(0, 1); 3],
             nll: vec![1.0, 2.0, 3.0],
             xent: vec![2.0, 2.0, 2.0],
+            ..TokenTerms::default()
         };
         // Margins 1, 0, −1; all three fall in every window.
         assert_eq!(heat(&terms, 1.0), vec![0.0; 3]);
@@ -271,6 +272,7 @@ mod tests {
             offsets: vec![(0, 1); 100],
             nll: (0..100).map(|i| i as f32).collect(),
             xent: vec![0.0; 100],
+            ..TokenTerms::default()
         };
         let heat = heat(&terms, 1.0);
         // Token 50 averages tokens 38..62.
@@ -298,6 +300,7 @@ mod tests {
             offsets: offsets.clone(),
             nll: vec![1.0; n],
             xent: vec![2.0; n],
+            ..TokenTerms::default()
         };
         let detector = DetectorOutput {
             probability: 0.5,
