@@ -10,7 +10,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 #[derive(Debug, Parser)]
 #[command(version)]
 struct Args {
-    /// Which jobs to run: `cpu` for STE checks, `gpu` for slop scoring and
+    /// Which jobs to run: `cpu` for STE checks and slop scores, `gpu` for
     /// paper reviews.
     #[arg(long)]
     role: WorkerRole,

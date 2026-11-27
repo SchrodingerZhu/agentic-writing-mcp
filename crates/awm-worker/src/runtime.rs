@@ -33,7 +33,7 @@ use tracing::Instrument;
 
 use crate::artifacts::ArtifactCache;
 use crate::control::{ControlSocket, ControlTarget};
-use crate::executors::{ExecutorSetup, Executors, ProgressSink, Resources, SteSetup};
+use crate::executors::{CpuSetup, ExecutorSetup, Executors, ProgressSink, Resources};
 use crate::pause::PauseStore;
 
 /// Heartbeat interval until the server announces its own.
@@ -131,7 +131,7 @@ fn executor_setup(
     role: WorkerRole,
 ) -> anyhow::Result<Arc<dyn ExecutorSetup>> {
     match role {
-        WorkerRole::Cpu => Ok(Arc::new(SteSetup::new(
+        WorkerRole::Cpu => Ok(Arc::new(CpuSetup::new(
             ArtifactCache::new(&config.cache_dir.join("artifacts")),
             config.ste_dictionary.clone(),
         ))),

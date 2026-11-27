@@ -771,7 +771,6 @@ mod tests {
             spec: core::JobSpec::Slop(core::SlopSpec {
                 text: "text".into(),
                 format: core::TextFormat::Plain,
-                token_level: true,
             }),
             follow_up: None,
         });

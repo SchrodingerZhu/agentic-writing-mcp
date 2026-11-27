@@ -21,7 +21,6 @@ awm-client.workspace = true
 awm-core.workspace = true
 awm-mcp.workspace = true
 awm-server.workspace = true
-awm-slop.workspace = true
 clap.workspace = true
 crossterm.workspace = true
 futures.workspace = true
@@ -36,4 +35,5 @@ tracing-journald.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+awm-slop.workspace = true
 tempfile.workspace = true

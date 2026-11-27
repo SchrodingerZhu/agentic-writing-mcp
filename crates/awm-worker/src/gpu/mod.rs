@@ -1,20 +1,18 @@
 //! GPU worker: inference backends, model residency, model provisioning and
-//! the slop and review executors.
+//! the review executor.
 //!
 //! [`GpuSetup`] builds them from the worker configuration. Before the worker
-//! first registers, it provisions the models and runs the review validation
-//! gate; the executors of the kinds that are ready then share one
+//! first registers, it provisions the reviewer and runs the review
+//! validation gate; the executor then holds the model in a
 //! [`Residency`](residency::Residency). Models load on first use and unload
 //! when idle or when the worker pauses.
 
 mod gguf;
 pub mod manifest;
 pub mod memory;
-mod prose;
 pub mod provision;
 pub mod residency;
 pub mod review;
-pub mod slop;
 pub mod supervisor;
 
 use std::path::{Path, PathBuf};
@@ -26,7 +24,6 @@ use awm_client::WorkerClient;
 use awm_core::config::{GpuConfig, Quantization};
 use awm_core::{ErrorCode, JobError, WorkerConfig};
 use awm_review::{PromptSet, PromptSource};
-use awm_slop::calibrate::Thresholds;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
@@ -36,7 +33,6 @@ use memory::MemoryProbe;
 use provision::{ProvisionedModel, Provisioner};
 use residency::Residency;
 pub use review::{GateReport, REVIEWER, ReviewExecutor};
-pub use slop::{BINOCULARS, DETECTOR, SlopExecutor};
 use supervisor::{LlamaServer, LlamaServerOptions};
 
 /// Host memory for the prompt cache of `llama-server`, in MiB.
@@ -44,8 +40,6 @@ const PROMPT_CACHE_MIB: u32 = 8192;
 /// Device memory of a server beyond its weights and KV cache, such as
 /// compute buffers.
 const SERVER_OVERHEAD: u64 = 2 << 30;
-/// Memory of an in-process model beyond its weights.
-const IN_PROCESS_OVERHEAD: u64 = 1 << 30;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Health {
@@ -64,8 +58,8 @@ pub struct BackendMemory {
     pub required: u64,
 }
 
-/// Something that holds models in device memory while started: a supervised
-/// `llama-server` process, or models loaded into this process.
+/// Something that holds models in device memory while started, such as a
+/// supervised `llama-server` process.
 #[async_trait]
 pub trait Backend: Send + Sync + 'static {
     /// Unique name, such as the id of the model it serves.
@@ -141,15 +135,6 @@ impl Resources for GpuResources {
     }
 }
 
-/// The outcome of [`GpuWorker::prepare`] per job kind.
-#[derive(Debug)]
-pub struct Readiness {
-    pub slop: Result<(), JobError>,
-    /// The validation gate of the reviewer model that is used, or of the
-    /// last one tried when none passed.
-    pub review: Result<GateReport, JobError>,
-}
-
 /// The backends and executors of a GPU worker.
 pub struct GpuWorker {
     gpu: GpuConfig,
@@ -157,7 +142,6 @@ pub struct GpuWorker {
     cache_dir: PathBuf,
     resources: Arc<GpuResources>,
     provisioner: Provisioner,
-    slop: Option<Arc<SlopExecutor>>,
     review: Option<Arc<ReviewExecutor>>,
 }
 
@@ -193,7 +177,6 @@ impl GpuWorker {
                 server: std::sync::Mutex::new(None),
             }),
             provisioner,
-            slop: None,
             review: None,
             gpu,
         })
@@ -211,22 +194,14 @@ impl GpuWorker {
         &self.resources.residency
     }
 
-    /// Provisions the models and validates the reviewer, for the kinds not
-    /// prepared yet. A kind whose models fail stays without an executor;
-    /// the other kind is unaffected.
+    /// Provisions the reviewer and runs the validation gate on it, unless
+    /// that was done before. Returns the gate of the reviewer that is used,
+    /// or of the last one tried when none passed.
     pub async fn prepare(
         &mut self,
         progress: &ProgressSink,
         cancel: &CancellationToken,
-    ) -> Readiness {
-        let slop = if self.slop.is_some() {
-            Ok(())
-        } else {
-            self.prepare_slop(progress).await
-        };
-        if let Err(error) = &slop {
-            warn!(%error, "slop scoring is not available");
-        }
+    ) -> Result<GateReport, JobError> {
         let review = self.prepare_review(progress, cancel).await;
         match &review {
             Err(error) => warn!(%error, "paper review is not available"),
@@ -235,40 +210,7 @@ impl GpuWorker {
             }
             Ok(_) => {}
         }
-        Readiness { slop, review }
-    }
-
-    async fn prepare_slop(&mut self, progress: &ProgressSink) -> Result<(), JobError> {
-        let models = self.gpu.models.clone();
-        let observer = self.provisioner.ensure(&models.observer, progress).await?;
-        let performer = self.provisioner.ensure(&models.performer, progress).await?;
-        let detector = self.provisioner.ensure(&models.detector, progress).await?;
-        let (Some(observer_gguf), Some(performer_gguf)) = (observer.gguf, performer.gguf) else {
-            return Err(JobError::invalid_input(
-                "the Binoculars models need a quantization, since they load as GGUF",
-            ));
-        };
-        let binoculars_memory =
-            file_size(&observer_gguf)? + file_size(&performer_gguf)? + IN_PROCESS_OVERHEAD;
-        let detector_memory =
-            file_size(&detector.dir.join("model.safetensors"))? + IN_PROCESS_OVERHEAD;
-        let executor = SlopExecutor::new(
-            self.residency().clone(),
-            Arc::new(slop::binoculars_backend(
-                observer_gguf,
-                performer_gguf,
-                binoculars_memory,
-            )),
-            Arc::new(slop::detector_backend(detector.dir, detector_memory)),
-            Thresholds::from_config(&self.gpu.slop_thresholds),
-            vec![
-                models.observer.id(),
-                models.performer.id(),
-                models.detector.id(),
-            ],
-        );
-        self.slop = Some(Arc::new(executor));
-        Ok(())
+        review
     }
 
     /// Provisions the configured reviewer and runs the validation gate on
@@ -363,13 +305,10 @@ impl GpuWorker {
         )
     }
 
-    /// An executor for each ready kind, the review context planner, and the
-    /// shared resources.
+    /// The review executor once it is ready, the review context planner,
+    /// and the shared resources.
     pub fn executors(&self) -> Executors {
         let mut executors = Executors::new();
-        if let Some(slop) = &self.slop {
-            executors.insert(slop.clone());
-        }
         if let Some(review) = &self.review {
             executors.insert(review.clone());
             executors.set_planner(review.clone());
@@ -380,8 +319,8 @@ impl GpuWorker {
 }
 
 /// Creates the GPU executors when the worker first connects: provisioning
-/// and validation run then, and run again on the next connection while no
-/// kind is ready.
+/// and validation run then, and run again on the next connection while the
+/// reviewer is not ready.
 pub struct GpuSetup {
     worker: tokio::sync::Mutex<GpuWorker>,
 }
@@ -399,15 +338,12 @@ impl ExecutorSetup for GpuSetup {
     async fn build(&self, _client: &mut WorkerClient) -> Result<Executors, JobError> {
         let mut worker = self.worker.lock().await;
         let (progress, _) = ProgressSink::channel();
-        let readiness = worker.prepare(&progress, &CancellationToken::new()).await;
+        let gate = worker.prepare(&progress, &CancellationToken::new()).await?;
         let executors = worker.executors();
         if executors.iter().next().is_some() {
             return Ok(executors);
         }
-        Err(match (readiness.slop, readiness.review) {
-            (Err(error), _) | (_, Err(error)) => error,
-            (Ok(()), Ok(gate)) => JobError::new(ErrorCode::Unavailable, gate.detail),
-        })
+        Err(JobError::new(ErrorCode::Unavailable, gate.detail))
     }
 }
 

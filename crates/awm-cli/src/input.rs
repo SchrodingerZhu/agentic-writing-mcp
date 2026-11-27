@@ -34,11 +34,6 @@ pub fn format_from_path(path: &Path) -> TextFormat {
     }
 }
 
-/// Whether a file name suggests a text document that the checks accept.
-pub fn is_document(path: &Path) -> bool {
-    format_from_path(path) != TextFormat::Auto
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -54,6 +49,5 @@ mod tests {
             TextFormat::Markdown
         );
         assert_eq!(format_from_path(Path::new("-")), TextFormat::Auto);
-        assert!(!is_document(Path::new("figure.png")));
     }
 }

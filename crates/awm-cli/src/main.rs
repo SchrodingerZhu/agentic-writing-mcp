@@ -1,6 +1,5 @@
 //! `awm`: the command-line interface of agentic-writing-mcp.
 
-mod calibrate;
 mod commands;
 mod dash;
 mod doctor;
@@ -92,11 +91,6 @@ enum Command {
         #[arg(long)]
         wg_interface: Option<String>,
     },
-    /// Calibrate thresholds on human-written text.
-    Calibrate {
-        #[command(subcommand)]
-        command: CalibrateCommand,
-    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -159,13 +153,10 @@ enum SubmitCommand {
         #[arg(long = "verb")]
         verbs: Vec<String>,
     },
-    /// Score how likely the text is machine-generated, and where.
+    /// Score how much a paper looks like AI-written papers.
     Slop {
         #[command(flatten)]
         options: SubmitOptions,
-        /// Also return per-token scores.
-        #[arg(long)]
-        tokens: bool,
     },
     /// Review a paper with DeepReviewer.
     Review {
@@ -280,23 +271,6 @@ enum GpuCommand {
     Resume {
         #[command(flatten)]
         target: GpuTarget,
-    },
-}
-
-#[derive(Debug, Subcommand)]
-enum CalibrateCommand {
-    /// Set slop thresholds from a directory of human-written documents.
-    ///
-    /// Every text file under the directory is scored through the cluster. The
-    /// thresholds are printed as a table for the GPU worker configuration.
-    Slop {
-        dir: PathBuf,
-        /// Share of the human-written documents that the thresholds may flag.
-        #[arg(long, default_value_t = awm_slop::calibrate::TARGET_FPR)]
-        fpr: f64,
-        /// Write the table to this file instead of standard output.
-        #[arg(long, short)]
-        output: Option<PathBuf>,
     },
 }
 

@@ -12,8 +12,8 @@ use crate::api::{ApiResult, JobApi};
 use crate::wait::Timing;
 use crate::{AwmMcp, tools};
 use awm_core::report::{
-    BinocularsSignal, BinocularsThresholds, DetectorSignal, MarkerSignal, SentenceStats, Severity,
-    SlopSignals, Span, SteIssue, TokenScore,
+    Quantiles, SentenceStats, Severity, SlopFinding, SlopMeasure, SlopMeasureKind, SlopPlane,
+    SlopReference, Span, SteIssue,
 };
 use awm_core::{
     Answer, ContextPlan, ErrorCode, Job, JobError, JobId, JobKind, JobResult, JobSpec, JobState,
@@ -88,38 +88,43 @@ fn ste_report(issues: usize) -> SteReport {
     }
 }
 
-fn slop_report(tokens: usize) -> SlopReport {
+fn slop_report() -> SlopReport {
+    let quantiles = |p50| Quantiles {
+        p10: p50,
+        p25: p50,
+        p50,
+        p75: p50,
+        p90: p50,
+    };
+    let reference = SlopReference {
+        human: quantiles(0.5),
+        ai: quantiles(0.75),
+    };
     SlopReport {
-        signals: SlopSignals {
-            binoculars: BinocularsSignal {
-                score: 0.8,
-                thresholds: BinocularsThresholds {
-                    low_fpr: 0.8536,
-                    best_accuracy: 0.9015,
-                    calibrated: false,
-                },
+        score: Some(0.62),
+        reference,
+        measures: vec![SlopMeasure {
+            kind: SlopMeasureKind::CrossSectionReferences,
+            name: "Cross-section references".into(),
+            plane: SlopPlane::Structure,
+            score: Some(0.5),
+            not_applicable: None,
+            unit: "sections and labelled objects".into(),
+            units: 2,
+            flagged: 1,
+            weak: true,
+            reference,
+        }],
+        findings: vec![SlopFinding {
+            measure: SlopMeasureKind::CrossSectionReferences,
+            span: Span {
+                start_byte: 10,
+                end_byte: 20,
+                line: 3,
+                col: 1,
             },
-            detector: DetectorSignal {
-                probability: 0.9,
-                threshold: 0.5,
-            },
-            markers: MarkerSignal {
-                count: 0,
-                per_thousand_words: 0.0,
-            },
-        },
-        sentences: vec![],
-        top_spans: vec![],
-        tokens: Some(vec![
-            TokenScore {
-                start_byte: 0,
-                end_byte: 1,
-                nll: 1.0,
-                xent: 1.0,
-                heat: 0.0,
-            };
-            tokens
-        ]),
+            message: "No other section refers to Section 2 (Method).".into(),
+        }],
     }
 }
 
@@ -142,7 +147,7 @@ impl JobApi for MockApi {
         let (polls_left, result) = match &spec {
             JobSpec::Ste(spec) if spec.text == "big" => (Some(0), JobResult::Ste(ste_report(2000))),
             JobSpec::Ste(_) => (Some(2), JobResult::Ste(ste_report(3))),
-            JobSpec::Slop(_) => (Some(1), JobResult::Slop(slop_report(1200))),
+            JobSpec::Slop(_) => (Some(1), JobResult::Slop(slop_report())),
             JobSpec::Review(_) => (None, JobResult::Ste(ste_report(0))),
         };
         self.insert(Script {
@@ -417,7 +422,7 @@ async fn get_job_returns_after_the_wait() {
 }
 
 #[tokio::test]
-async fn large_results_raise_the_size_limit_and_tokens_are_paged() {
+async fn large_results_raise_the_size_limit() {
     let api = Arc::new(MockApi::default());
     let mut client = TestClient::start(api, false);
 
@@ -428,23 +433,6 @@ async fn large_results_raise_the_size_limit_and_tokens_are_paged() {
         .await;
     assert!(done["_meta"][tools::MAX_RESULT_SIZE_META].as_u64().unwrap() > 50_000);
     assert!(text(&done).contains("1975 more issues"));
-
-    let slop = client.call(tools::SCORE_SLOP, json!({"text": "x"})).await;
-    let id = slop["structuredContent"]["result"]["job"]["id"].clone();
-    let page = client
-        .call(
-            tools::GET_JOB,
-            json!({"job_id": id, "wait_seconds": 100, "token_offset": 1000}),
-        )
-        .await;
-    let structured = &page["structuredContent"]["result"];
-    assert!(structured["job"]["result"]["tokens"].is_null());
-    assert_eq!(structured["tokens"]["offset"], 1000);
-    assert_eq!(structured["tokens"]["total"], 1200);
-    assert_eq!(
-        structured["tokens"]["tokens"].as_array().unwrap().len(),
-        200
-    );
 }
 
 #[tokio::test]
@@ -494,7 +482,8 @@ async fn submit_tools_run_as_tasks() {
         result["structuredContent"]["result"]["job"]["state"]["status"],
         "completed"
     );
-    assert!(text(result).contains("Binoculars 0.8000"));
+    assert!(text(result).contains("Slop score 0.62"));
+    assert!(text(result).contains("3:1 [Cross-section references] No other section refers"));
 }
 
 #[tokio::test]

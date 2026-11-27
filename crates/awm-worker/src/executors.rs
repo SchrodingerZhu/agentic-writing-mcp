@@ -145,20 +145,21 @@ impl ExecutorSetup for Executors {
 }
 
 /// The executors of a CPU worker: STE checks with the dictionary of the
-/// specification PDF, read locally or fetched from the server.
-pub struct SteSetup {
+/// specification PDF, read locally or fetched from the server, and slop
+/// scores.
+pub struct CpuSetup {
     cache: ArtifactCache,
     local_pdf: Option<PathBuf>,
 }
 
-impl SteSetup {
+impl CpuSetup {
     pub fn new(cache: ArtifactCache, local_pdf: Option<PathBuf>) -> Self {
         Self { cache, local_pdf }
     }
 }
 
 #[async_trait]
-impl ExecutorSetup for SteSetup {
+impl ExecutorSetup for CpuSetup {
     async fn build(&self, client: &mut WorkerClient) -> Result<Executors, JobError> {
         let pdf = self
             .cache
@@ -168,6 +169,7 @@ impl ExecutorSetup for SteSetup {
         tracing::info!(id = dictionary.id(), "loaded the STE dictionary");
         let mut executors = Executors::new();
         executors.insert(Arc::new(SteExecutor::new(Arc::new(dictionary))));
+        executors.insert(Arc::new(SlopExecutor));
         Ok(executors)
     }
 }
@@ -252,9 +254,47 @@ impl Executor for SteExecutor {
     }
 }
 
+/// Scores papers by the measures of `awm-slop`, which need no model.
+pub struct SlopExecutor;
+
+#[async_trait]
+impl Executor for SlopExecutor {
+    fn kind(&self) -> JobKind {
+        JobKind::Slop
+    }
+
+    fn model_ids(&self) -> Vec<String> {
+        vec![awm_slop::ANALYSIS_VERSION.to_owned()]
+    }
+
+    async fn run(
+        &self,
+        job: Assignment,
+        progress: ProgressSink,
+        cancel: CancellationToken,
+    ) -> Result<JobResult, JobError> {
+        let JobSpec::Slop(spec) = job.spec else {
+            return Err(JobError::invalid_input(format!(
+                "the slop executor cannot run a {} job",
+                job.spec.kind()
+            )));
+        };
+        progress.stage("scoring", 0, 1);
+        // As with the STE check, a cancelled score finishes on the blocking
+        // pool and its result is dropped.
+        let score = tokio::task::spawn_blocking(move || awm_slop::score(&spec));
+        let report = tokio::select! {
+            report = score => report.map_err(|err| JobError::internal(format!("the slop score failed: {err}")))?,
+            () = cancel.cancelled() => return Err(JobError::new(awm_core::ErrorCode::Unavailable, "cancelled")),
+        };
+        progress.stage("scoring", 1, 1);
+        Ok(JobResult::Slop(report))
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use awm_core::{JobId, SteSpec, TextFormat, WritingType};
+    use awm_core::{JobId, SlopSpec, SteSpec, TextFormat, WritingType};
     use awm_ste::extract::Meaning;
     use awm_ste::{Entry, PartOfSpeech, Status};
 
@@ -324,5 +364,27 @@ mod tests {
             .unwrap();
         assert_eq!(result.kind(), JobKind::Ste);
         assert_eq!(*progress.borrow(), Progress::new("checking", 1, 1));
+    }
+
+    #[tokio::test]
+    async fn slop_executor_scores_text() {
+        let job = Assignment {
+            job_id: JobId::new(),
+            attempt: 1,
+            spec: JobSpec::Slop(SlopSpec {
+                text: "\\section{Introduction}\nAs \\citet{a} show, it works.\n".into(),
+                format: TextFormat::Latex,
+            }),
+            follow_up: None,
+        };
+        let (sink, _) = ProgressSink::channel();
+        let result = SlopExecutor
+            .run(job, sink, CancellationToken::new())
+            .await
+            .unwrap();
+        let JobResult::Slop(report) = result else {
+            panic!("a slop result");
+        };
+        assert_eq!(report.measures.len(), 5);
     }
 }

@@ -23,7 +23,8 @@ use awm_core::report::{RuleCount, SentenceStats, Span, SteIssue, SteReport};
 use awm_core::spec::{SteSpec, TextFormat, WritingType};
 
 use self::cache::{SentenceSummary, UnitCache, UnitResult};
-use self::document::{Block, BlockKind, Prose, Splitter, admonition, count_words};
+pub use self::document::BlockKind;
+use self::document::{Block, Prose, Splitter, admonition, count_words};
 use self::grammar::Tagger;
 use self::lexicon::Lexicon;
 pub use self::rules::PreferredName;
@@ -94,7 +95,7 @@ impl Checker {
         options: &CheckOptions,
     ) -> SteReport {
         let source = spec.text.as_str();
-        let prose = match resolve(spec.format, source) {
+        let prose = match resolve_format(spec.format, source) {
             TextFormat::Latex => latex::prose(source),
             TextFormat::Plain => plain(source),
             _ => markdown::prose(source),
@@ -244,25 +245,44 @@ impl Checker {
 #[derive(Debug, Clone)]
 pub struct ProseView {
     pub masked: String,
-    pub blocks: Vec<Range<usize>>,
+    pub blocks: Vec<ProseBlock>,
+}
+
+/// One block of a [`ProseView`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProseBlock {
+    /// Bytes from the first to the last prose byte.
+    pub range: Range<usize>,
+    pub kind: BlockKind,
+    /// Inline code, math, citations and references, which hold a place in
+    /// the sentence but are not prose.
+    pub code: Vec<Range<usize>>,
 }
 
 /// Reduces `source` to prose with the same front ends that the checker uses.
 pub fn prose_view(source: &str, format: TextFormat) -> ProseView {
-    let prose = match resolve(format, source) {
+    let prose = match resolve_format(format, source) {
         TextFormat::Latex => latex::prose(source),
         TextFormat::Plain => plain(source),
         _ => markdown::prose(source),
     };
     ProseView {
         masked: prose.masked,
-        blocks: prose.blocks.into_iter().map(|block| block.range).collect(),
+        blocks: prose
+            .blocks
+            .into_iter()
+            .map(|block| ProseBlock {
+                range: block.range,
+                kind: block.kind,
+                code: block.code,
+            })
+            .collect(),
     }
 }
 
 /// The format of the text: the requested one, or LaTeX or Markdown by its
 /// markup.
-fn resolve(format: TextFormat, text: &str) -> TextFormat {
+pub fn resolve_format(format: TextFormat, text: &str) -> TextFormat {
     match format {
         TextFormat::Auto if latex::detect(text) => TextFormat::Latex,
         TextFormat::Auto => TextFormat::Markdown,

@@ -99,7 +99,6 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Doctor { wg_interface } => {
             crate::doctor::run(socket, wg_interface.as_deref(), color).await
         }
-        Command::Calibrate { command } => crate::calibrate::run(socket, command).await,
     }
 }
 
@@ -168,11 +167,10 @@ async fn submit(client: &Client, check: SubmitCommand, color: bool) -> anyhow::R
             });
             (options, spec)
         }
-        SubmitCommand::Slop { options, tokens } => {
+        SubmitCommand::Slop { options } => {
             let spec = JobSpec::Slop(SlopSpec {
                 text: input::read_text(&options.file)?,
                 format: text_format(options.format, &options.file),
-                token_level: tokens,
             });
             (options, spec)
         }

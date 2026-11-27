@@ -140,7 +140,6 @@ fn slop() -> JobSpec {
     JobSpec::Slop(SlopSpec {
         text: "Some text.".into(),
         format: TextFormat::Plain,
-        token_level: false,
     })
 }
 

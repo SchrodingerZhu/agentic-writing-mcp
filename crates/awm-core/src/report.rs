@@ -82,127 +82,104 @@ pub struct SteReport {
 // ---------------------------------------------------------------------------
 // Slop
 
-/// Score thresholds of the Binoculars signal. Scores below a threshold suggest
-/// machine-generated text.
+/// What a slop measure looks at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SlopPlane {
+    /// How the sections of the paper relate to each other.
+    Structure,
+    /// How the paper relates its claims to prior work.
+    Argument,
+    /// What the paper shows as evidence.
+    Artifacts,
+    /// How far apart the repeated words of the text are.
+    WordReuse,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SlopMeasureKind {
+    /// Share of sections and labelled objects that no other section refers to.
+    CrossSectionReferences,
+    /// Share of sentences that mostly repeat text of an earlier section.
+    MacroRedundancy,
+    /// Share of citing sentences in the introduction and related work that
+    /// relate the cited work to no other work.
+    CitationIsolation,
+    /// 1 when a paper with result tables shows no concrete example, else 0.
+    EvidenceGap,
+    /// Normalized data movement distance (nDMD) of the words, the mean over
+    /// windows of 500 words: how many distinct words lie between a word and
+    /// its previous use. The AI-written papers of the benchmark score higher.
+    Ndmd,
+}
+
+/// Quantiles of a score over a set of papers.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct BinocularsThresholds {
-    /// Threshold with a low false-positive rate.
-    pub low_fpr: f64,
-    /// Threshold with the best accuracy.
-    pub best_accuracy: f64,
-    /// True when the thresholds come from local calibration instead of the
-    /// published values.
-    pub calibrated: bool,
+pub struct Quantiles {
+    pub p10: f64,
+    pub p25: f64,
+    pub p50: f64,
+    pub p75: f64,
+    pub p90: f64,
 }
 
+/// Where the human-written and the AI-written papers of the reference
+/// benchmark score.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct BinocularsSignal {
-    /// Document score; lower means more likely machine-generated.
-    pub score: f64,
-    pub thresholds: BinocularsThresholds,
+pub struct SlopReference {
+    pub human: Quantiles,
+    pub ai: Quantiles,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct DetectorSignal {
-    /// Probability, from 0 to 1, that the text is machine-generated.
-    pub probability: f64,
-    pub threshold: f64,
-}
-
+/// One measure of a slop report.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct MarkerSignal {
-    pub count: u32,
-    pub per_thousand_words: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct SlopSignals {
-    pub binoculars: BinocularsSignal,
-    pub detector: DetectorSignal,
-    pub markers: MarkerSignal,
-}
-
-/// A phrase that often appears in machine-generated text.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct MarkerHit {
-    pub span: Span,
-    /// The matched pattern.
-    pub marker: String,
-    /// The list the pattern comes from.
-    pub list: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct SlopSentence {
-    pub span: Span,
-    pub text: String,
-    /// Binoculars score of the sentence; absent for sentences too short to score.
+pub struct SlopMeasure {
+    pub kind: SlopMeasureKind,
+    pub name: String,
+    pub plane: SlopPlane,
+    /// The score; absent when the measure does not apply. A share of the
+    /// counted units from 0 to 1, except for `ndmd`. Higher is more like the
+    /// AI-written papers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub binoculars: Option<f64>,
-    /// The sentence's share of the detector logit: the sum of its tokens'
-    /// terms in the detector's mean-pooled linear head.
-    pub detector_contribution: f64,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub markers: Vec<MarkerHit>,
-    /// Combined score used for ranking; higher means more suspicious.
-    pub rank_score: f64,
+    pub score: Option<f64>,
+    /// Why the measure does not apply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_applicable: Option<String>,
+    /// What the measure counts, such as "sentences".
+    pub unit: String,
+    /// Units counted.
+    pub units: u32,
+    /// Units that show the pattern.
+    pub flagged: u32,
+    /// Too few units for the score to mean much.
+    pub weak: bool,
+    pub reference: SlopReference,
 }
 
+/// A flagged unit, such as a sentence or a figure.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct RankedSpan {
+pub struct SlopFinding {
+    pub measure: SlopMeasureKind,
     pub span: Span,
-    pub text: String,
-    pub score: f64,
-    /// Why the span ranks high, one short phrase per signal.
-    pub reasons: Vec<String>,
+    /// What shows the pattern, and what to change.
+    pub message: String,
 }
 
-/// Scores of one model token.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct TokenScore {
-    pub start_byte: usize,
-    pub end_byte: usize,
-    /// Negative log-likelihood under the performer model.
-    pub nll: f32,
-    /// Cross-entropy between the observer and performer models.
-    pub xent: f32,
-    /// Smoothed heat value; higher means more suspicious.
-    pub heat: f32,
-}
-
-/// A page of per-token scores.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct TokenPage {
-    pub offset: usize,
-    pub total: usize,
-    pub tokens: Vec<TokenScore>,
-}
-
+/// How much a paper looks like the AI-written papers of a benchmark, by
+/// measures of its structure, its citations and its evidence.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SlopReport {
-    pub signals: SlopSignals,
-    /// Sentences in text order.
-    pub sentences: Vec<SlopSentence>,
-    /// The most suspicious spans, highest score first.
-    pub top_spans: Vec<RankedSpan>,
-    /// Per-token scores, when requested.
+    /// The aggregate score from 0 to 1: the mean over the planes of the mean
+    /// of each plane's measures that apply, with `ndmd` as the share of the
+    /// benchmark's human-written papers that score lower. Higher is more
+    /// like the AI-written papers. Absent when no measure applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tokens: Option<Vec<TokenScore>>,
-}
-
-impl SlopReport {
-    /// Returns up to `limit` token scores starting at `offset`, or `None` when
-    /// the report has no token scores.
-    pub fn token_page(&self, offset: usize, limit: usize) -> Option<TokenPage> {
-        let tokens = self.tokens.as_ref()?;
-        let start = offset.min(tokens.len());
-        let end = start.saturating_add(limit).min(tokens.len());
-        Some(TokenPage {
-            offset: start,
-            total: tokens.len(),
-            tokens: tokens[start..end].to_vec(),
-        })
-    }
+    pub score: Option<f64>,
+    pub reference: SlopReference,
+    pub measures: Vec<SlopMeasure>,
+    /// Flagged units in text order.
+    pub findings: Vec<SlopFinding>,
 }
 
 // ---------------------------------------------------------------------------
@@ -335,46 +312,4 @@ pub struct ContextPlan {
     pub overflow: u32,
     /// Ids of sections to exclude or condense, most useful first.
     pub suggested_cuts: Vec<String>,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn token_page_clamps() {
-        let token = TokenScore {
-            start_byte: 0,
-            end_byte: 1,
-            nll: 0.0,
-            xent: 0.0,
-            heat: 0.0,
-        };
-        let report = SlopReport {
-            signals: SlopSignals {
-                binoculars: BinocularsSignal {
-                    score: 1.0,
-                    thresholds: BinocularsThresholds {
-                        low_fpr: 0.8536,
-                        best_accuracy: 0.9015,
-                        calibrated: false,
-                    },
-                },
-                detector: DetectorSignal {
-                    probability: 0.5,
-                    threshold: 0.5,
-                },
-                markers: MarkerSignal {
-                    count: 0,
-                    per_thousand_words: 0.0,
-                },
-            },
-            sentences: vec![],
-            top_spans: vec![],
-            tokens: Some(vec![token; 5]),
-        };
-        let page = report.token_page(3, 10).unwrap();
-        assert_eq!((page.offset, page.total, page.tokens.len()), (3, 5, 2));
-        assert!(report.token_page(9, 10).unwrap().tokens.is_empty());
-    }
 }

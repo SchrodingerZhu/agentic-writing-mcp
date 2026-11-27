@@ -141,11 +141,7 @@ async fn submit(client: &Client, kind: JobKind, path: &str) -> anyhow::Result<aw
             technical_nouns: vec![],
             technical_verbs: vec![],
         }),
-        JobKind::Slop => JobSpec::Slop(SlopSpec {
-            text,
-            format,
-            token_level: false,
-        }),
+        JobKind::Slop => JobSpec::Slop(SlopSpec { text, format }),
         JobKind::Review => {
             let mut spec = crate::commands::default_review_spec(text)?;
             spec.format = format;

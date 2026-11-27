@@ -7,7 +7,7 @@
 use std::fmt::Write;
 
 use awm_core::report::{
-    Decision, Ratings, ReviewPass, ReviewText, Severity, SlopReport, SteReport, TokenPage,
+    Decision, Ratings, ReviewPass, ReviewText, Severity, SlopMeasureKind, SlopReport, SteReport,
 };
 use awm_core::{ContextPlan, Job, JobError, JobResult, JobState, ReviewResult};
 
@@ -15,10 +15,8 @@ use crate::tools::{ANSWER_REVIEW_QUESTIONS, GET_JOB};
 
 /// Issues listed in the text of an STE report.
 const TOP_ISSUES: usize = 25;
-/// Spans listed in the text of a slop report.
-const TOP_SPANS: usize = 10;
-/// Characters of quoted source text, such as a suspicious span.
-const QUOTE_CHARS: usize = 240;
+/// Findings listed in the text of a slop report.
+const TOP_FINDINGS: usize = 25;
 /// Characters of one review section.
 const SECTION_CHARS: usize = 2000;
 
@@ -44,7 +42,7 @@ pub fn job_status(job: &Job) -> String {
 }
 
 /// A job, its result if any, and what to do next.
-pub fn job(job: &Job, tokens: Option<&TokenPage>) -> String {
+pub fn job(job: &Job) -> String {
     let mut text = job_status(job);
     text.push('\n');
     match &job.state {
@@ -75,7 +73,7 @@ pub fn job(job: &Job, tokens: Option<&TokenPage>) -> String {
         JobState::Completed { .. } => match &job.result {
             Some(result) => {
                 text.push('\n');
-                text.push_str(&self::result(result, tokens));
+                text.push_str(&self::result(result));
             }
             None => text.push_str("The job has no result.\n"),
         },
@@ -83,10 +81,10 @@ pub fn job(job: &Job, tokens: Option<&TokenPage>) -> String {
     text
 }
 
-pub fn result(result: &JobResult, tokens: Option<&TokenPage>) -> String {
+pub fn result(result: &JobResult) -> String {
     match result {
         JobResult::Ste(report) => ste(report),
-        JobResult::Slop(report) => slop(report, tokens),
+        JobResult::Slop(report) => slop(report),
         JobResult::Review(review) => self::review(review),
     }
 }
@@ -171,72 +169,68 @@ fn severity(severity: Severity) -> &'static str {
     }
 }
 
-pub fn slop(report: &SlopReport, tokens: Option<&TokenPage>) -> String {
-    let signals = &report.signals;
-    let mut text = String::from(
-        "Slop score (lower Binoculars, higher detector = more likely machine-generated):\n",
-    );
-    let binoculars = &signals.binoculars;
-    let _ = writeln!(
-        text,
-        "- Binoculars {:.4} (thresholds: {:.4} low false-positive rate, {:.4} best accuracy{}): {}",
-        binoculars.score,
-        binoculars.thresholds.low_fpr,
-        binoculars.thresholds.best_accuracy,
-        if binoculars.thresholds.calibrated {
-            ", calibrated"
-        } else {
-            ""
-        },
-        if binoculars.score < binoculars.thresholds.low_fpr {
-            "likely machine-generated"
-        } else if binoculars.score < binoculars.thresholds.best_accuracy {
-            "possibly machine-generated"
-        } else {
-            "likely human-written"
-        },
-    );
-    let detector = &signals.detector;
-    let _ = writeln!(
-        text,
-        "- Detector {:.3} (threshold {:.3})",
-        detector.probability, detector.threshold
-    );
-    let _ = writeln!(
-        text,
-        "- Marker phrases: {} ({:.1} per 1000 words)",
-        signals.markers.count, signals.markers.per_thousand_words
-    );
-
-    if !report.top_spans.is_empty() {
-        text.push_str("\nMost suspicious spans:\n");
-    }
-    for span in report.top_spans.iter().take(TOP_SPANS) {
-        let _ = writeln!(
-            text,
-            "{}:{} score {:.2} “{}” — {}",
-            span.span.line,
-            span.span.col,
-            span.score,
-            quote(&span.text),
-            span.reasons.join("; ")
-        );
-    }
-    let _ = writeln!(
-        text,
-        "\n{} sentences are scored in the structured result.",
-        report.sentences.len()
-    );
-    if let Some(page) = tokens {
-        let end = page.offset + page.tokens.len();
-        let _ = writeln!(
-            text,
-            "Per-token scores {}..{end} of {} are in the structured result.",
-            page.offset, page.total
-        );
-        if end < page.total {
-            let _ = writeln!(text, "Call {GET_JOB} with token_offset {end} for more.");
+pub fn slop(report: &SlopReport) -> String {
+    let mut text = match report.score {
+        Some(score) => format!(
+            "Slop score {score:.2} (human-written papers of the benchmark: median {:.2}; \
+             AI-written: median {:.2}; higher is more like the AI-written papers).\n",
+            report.reference.human.p50, report.reference.ai.p50
+        ),
+        None => "Slop score: no measure applies to this text.\n".to_owned(),
+    };
+    for measure in &report.measures {
+        let _ = write!(text, "- {}: ", measure.name);
+        match (measure.score, &measure.not_applicable) {
+            (Some(score), _) => {
+                let _ = write!(text, "{score:.2}");
+                if measure.weak {
+                    text.push_str(" (weak: few units)");
+                }
+                if measure.kind == SlopMeasureKind::Ndmd {
+                    let _ = write!(text, " over {} {}", measure.units, measure.unit);
+                } else {
+                    let _ = write!(
+                        text,
+                        ", {} of {} {} flagged",
+                        measure.flagged, measure.units, measure.unit
+                    );
+                }
+                let _ = writeln!(
+                    text,
+                    "; median {:.2} human, {:.2} AI",
+                    measure.reference.human.p50, measure.reference.ai.p50
+                );
+            }
+            (None, reason) => {
+                let _ = writeln!(
+                    text,
+                    "does not apply ({})",
+                    reason.as_deref().unwrap_or("no units")
+                );
+            }
         }
+    }
+    if !report.findings.is_empty() {
+        text.push_str("\nFindings:\n");
+    }
+    for finding in report.findings.iter().take(TOP_FINDINGS) {
+        let name = report
+            .measures
+            .iter()
+            .find(|m| m.kind == finding.measure)
+            .map_or("", |m| m.name.as_str());
+        let _ = writeln!(
+            text,
+            "{}:{} [{name}] {}",
+            finding.span.line, finding.span.col, finding.message
+        );
+    }
+    if report.findings.len() > TOP_FINDINGS {
+        let _ = writeln!(
+            text,
+            "… and {} more findings in the structured result.",
+            report.findings.len() - TOP_FINDINGS
+        );
     }
     text
 }
@@ -373,13 +367,6 @@ pub fn job_list(jobs: &[Job]) -> String {
         let _ = writeln!(text, "{} (created {})", job_status(job), job.created_at);
     }
     text
-}
-
-fn quote(text: &str) -> String {
-    truncate(
-        &text.split_whitespace().collect::<Vec<_>>().join(" "),
-        QUOTE_CHARS,
-    )
 }
 
 /// The first `max` characters of `text`, with an ellipsis when cut.

@@ -54,7 +54,6 @@ mod tests {
         let spec = JobSpec::Slop(SlopSpec {
             text: "x".into(),
             format: TextFormat::Plain,
-            token_level: false,
         });
         let mut job = JobRecord::new(
             "alice@h1".parse().unwrap(),

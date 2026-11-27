@@ -2,8 +2,7 @@
 
 use std::sync::Arc;
 
-use awm_core::report::TokenPage;
-use awm_core::{Answer, ContextPlan, Job, JobId, JobResult, ReviewSpec, SlopSpec, SteSpec};
+use awm_core::{Answer, ContextPlan, Job, JobId, ReviewSpec, SlopSpec, SteSpec};
 use rmcp::handler::server::common::{schema_for_output, schema_for_type};
 use rmcp::model::{JsonObject, MetaObject, Tool, ToolAnnotations};
 use schemars::JsonSchema;
@@ -36,9 +35,6 @@ pub const SUBMIT_TOOLS: [&str; 3] = [CHECK_STE, SCORE_SLOP, REVIEW_PAPER];
 
 /// Longest wait that `get_job` accepts.
 pub const MAX_WAIT_SECONDS: u32 = 1500;
-
-/// Per-token slop scores returned when `token_limit` is not given.
-pub const DEFAULT_TOKEN_LIMIT: usize = 500;
 
 /// Result size, in characters, up to which Claude Code keeps a result of a
 /// tool in the conversation instead of saving it to a file. Its default is
@@ -82,12 +78,6 @@ pub struct GetJobParams {
     #[serde(default)]
     #[schemars(range(max = 1500))]
     pub wait_seconds: u32,
-    /// First per-token slop score to return.
-    #[serde(default)]
-    pub token_offset: usize,
-    /// Number of per-token slop scores to return; defaults to 500.
-    #[serde(default)]
-    pub token_limit: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -117,29 +107,10 @@ pub struct AnswerReviewQuestionsParams {
     pub answers: Vec<Answer>,
 }
 
-/// A job with, for a slop report with per-token scores, one page of them.
+/// A job, as the tools that return one give it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct JobOutput {
-    /// The job. Per-token slop scores are moved to `tokens`.
     pub job: Job,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tokens: Option<TokenPage>,
-}
-
-impl JobOutput {
-    /// Moves the per-token scores of a slop result out of `job`, keeping the
-    /// page that starts at `offset`.
-    pub fn new(mut job: Job, offset: usize, limit: usize) -> Self {
-        let tokens = match &mut job.result {
-            Some(JobResult::Slop(report)) => {
-                let page = report.token_page(offset, limit);
-                report.tokens = None;
-                page
-            }
-            _ => None,
-        };
-        Self { job, tokens }
-    }
 }
 
 /// What every tool returns as structured content. Some agents only show the
@@ -195,10 +166,14 @@ pub fn definitions() -> Vec<Tool> {
         ),
         submitted(
             SCORE_SLOP,
-            "Score how likely text is machine-generated and show where: a document score from \
-             three signals (Binoculars, an AI-text detector and phrases typical of generated \
-             text), a table of sentences and the most suspicious spans with reasons. Starts a \
-             job; wait for it with get_job.",
+            "Score how much a paper's structure looks like that of AI-written papers, compared \
+             with human-written and AI-written papers of a benchmark: references between \
+             sections, text repeated from earlier sections, citations that relate no works, \
+             results without a concrete example, and how far apart repeated words are. Returns \
+             an aggregate score and each measure with the benchmark's medians, and points at \
+             the flagged sections, objects and sentences by line and column. LaTeX is preferred, \
+             with every \\input inlined; Markdown and plain text get the measures their markup \
+             allows. Starts a job; wait for it with get_job.",
             portable(schema_for_type::<SlopSpec>()),
         ),
         submitted(
@@ -230,8 +205,7 @@ pub fn definitions() -> Vec<Tool> {
         Tool::new(
             GET_JOB,
             "Get a job and its result, waiting up to wait_seconds (at most 1500) for it to finish \
-             or to ask questions. Per-token slop scores come in pages; use token_offset and \
-             token_limit for more.",
+             or to ask questions.",
             portable(schema_for_type::<GetJobParams>()),
         )
         .with_raw_output_schema(job_output.clone())

@@ -66,7 +66,7 @@ impl JobKind {
     pub fn analyzer_version(self) -> u32 {
         match self {
             Self::Ste => 1,
-            Self::Slop => 1,
+            Self::Slop => 2,
             Self::Review => 1,
         }
     }
@@ -74,8 +74,8 @@ impl JobKind {
     /// The worker role that runs jobs of this kind.
     pub fn role(self) -> WorkerRole {
         match self {
-            Self::Ste => WorkerRole::Cpu,
-            Self::Slop | Self::Review => WorkerRole::Gpu,
+            Self::Ste | Self::Slop => WorkerRole::Cpu,
+            Self::Review => WorkerRole::Gpu,
         }
     }
 

@@ -1,9 +1,9 @@
 //! Worker of agentic-writing-mcp.
 //!
-//! One binary serves both roles. A CPU worker runs STE checks. A GPU worker
-//! runs slop scoring and paper reviews (built with the `gpu` feature); it
-//! supervises `llama-server` and keeps the models that fit its memory budget
-//! loaded.
+//! One binary serves both roles. A CPU worker runs STE checks and slop
+//! scores. A GPU worker runs paper reviews (built with the `gpu` feature);
+//! it supervises `llama-server` and keeps the models that fit its memory
+//! budget loaded.
 
 pub mod artifacts;
 pub mod control;

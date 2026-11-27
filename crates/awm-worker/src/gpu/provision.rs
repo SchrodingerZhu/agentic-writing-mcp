@@ -619,7 +619,7 @@ fn list_files(dir: &Path) -> Vec<String> {
     out
 }
 
-/// File name of a converted model, such as `falcon-7b-ec89142b-f16.gguf`.
+/// File name of a converted model, such as `deepreviewer-14b-01296897-f16.gguf`.
 fn gguf_file_name(spec: &ModelSpec, quantization: Quantization) -> String {
     let name = spec
         .repo

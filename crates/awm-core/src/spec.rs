@@ -48,17 +48,14 @@ pub struct SteSpec {
     pub technical_verbs: Vec<String>,
 }
 
-/// Scores how likely text is machine-generated and where.
+/// Scores how much a paper looks like AI-written papers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SlopSpec {
-    /// The text to score.
+    /// The paper, preferably LaTeX with every `\input` inlined.
     pub text: String,
     #[serde(default)]
     pub format: TextFormat,
-    /// Also return per-token scores.
-    #[serde(default)]
-    pub token_level: bool,
 }
 
 /// How much work a paper review does.

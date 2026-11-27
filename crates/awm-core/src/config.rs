@@ -278,9 +278,6 @@ pub struct GpuConfig {
     /// File with a Hugging Face token, for gated models.
     #[serde(default)]
     pub hf_token_file: Option<PathBuf>,
-    /// Locally calibrated thresholds; published values are used where unset.
-    #[serde(default)]
-    pub slop_thresholds: SlopThresholds,
     #[serde(default)]
     pub models: GpuModels,
 }
@@ -294,7 +291,6 @@ impl GpuConfig {
             llama_server: default_llama_server(),
             review_context: default_review_context(),
             hf_token_file: None,
-            slop_thresholds: SlopThresholds::default(),
             models: GpuModels::default(),
         }
     }
@@ -325,66 +321,17 @@ impl fmt::Display for GpuBackend {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct SlopThresholds {
-    pub binoculars_low_fpr: Option<f64>,
-    pub binoculars_best_accuracy: Option<f64>,
-    pub detector: Option<f64>,
-}
-
 /// The models a GPU worker serves.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GpuModels {
-    /// Binoculars observer model.
-    pub observer: ModelSpec,
-    /// Binoculars performer model.
-    pub performer: ModelSpec,
-    /// Machine-text classifier.
-    pub detector: ModelSpec,
     /// Paper reviewer.
     pub reviewer: ModelSpec,
 }
 
 impl Default for GpuModels {
     fn default() -> Self {
-        const FALCON_FILES: &[&str] = &[
-            "config.json",
-            "generation_config.json",
-            "model-*.safetensors",
-            "model.safetensors.index.json",
-            "special_tokens_map.json",
-            "tokenizer.json",
-            "tokenizer_config.json",
-        ];
         Self {
-            observer: ModelSpec::new(
-                "tiiuae/falcon-7b",
-                "ec89142b67d748a1865ea4451372db8313ada0d8",
-                FALCON_FILES,
-                Some(Quantization::F16),
-            ),
-            performer: ModelSpec::new(
-                "tiiuae/falcon-7b-instruct",
-                "8782b5c5d8c9290412416618f36a133653e85285",
-                FALCON_FILES,
-                Some(Quantization::F16),
-            ),
-            detector: ModelSpec::new(
-                "desklib/ai-text-detector-v1.01",
-                "5fdea974cd4287c61674951ec78803aa274e2fb7",
-                &[
-                    "added_tokens.json",
-                    "config.json",
-                    "model.safetensors",
-                    "special_tokens_map.json",
-                    "spm.model",
-                    "tokenizer.json",
-                    "tokenizer_config.json",
-                ],
-                None,
-            ),
             reviewer: ModelSpec::new(
                 "WestlakeNLP/DeepReviewer-14B",
                 "01296897c1d4b6bd76939f2f2aa8f2748bd26b78",
@@ -409,7 +356,7 @@ impl Default for GpuModels {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelSpec {
-    /// Repository, for example `tiiuae/falcon-7b`.
+    /// Repository, for example `WestlakeNLP/DeepReviewer-14B`.
     pub repo: String,
     /// Commit hash.
     pub revision: String,
@@ -662,17 +609,13 @@ mod tests {
             "#,
         )
         .unwrap();
-        assert_eq!(
-            config.slots(WorkerRole::Gpu),
-            [(JobKind::Slop, 1), (JobKind::Review, 2)]
-        );
+        assert_eq!(config.slots(WorkerRole::Gpu), [(JobKind::Review, 2)]);
         assert_eq!(config.backend(WorkerRole::Gpu), "rocm");
         assert_eq!(config.backend(WorkerRole::Cpu), "cpu");
         let gpu = config.gpu.as_ref().unwrap();
         assert_eq!(gpu.memory_budget, Some(ByteSize::gib(56)));
         assert_eq!(gpu.models.reviewer.id(), "org/model@0123abc:q8_0");
         assert!(gpu.models.reviewer.files.is_empty());
-        assert_eq!(gpu.models.detector, GpuModels::default().detector);
         assert_eq!(
             config.control_socket(WorkerRole::Gpu),
             Path::new("/run/agentic-writing/worker-gpu.sock")

@@ -103,7 +103,7 @@ impl AwmMcp {
                     .answer_questions(params.job_id, params.answers)
                     .await
                     .map_err(failure)?;
-                Ok(job_result(job, 0, DEFAULT_TOKEN_LIMIT).into())
+                Ok(job_result(job).into())
             }
             GET_JOB => {
                 let params: GetJobParams = parse(arguments)?;
@@ -112,7 +112,7 @@ impl AwmMcp {
             CANCEL_JOB => {
                 let params: JobIdParams = parse(arguments)?;
                 let job = self.api.cancel_job(params.job_id).await.map_err(failure)?;
-                Ok(job_result(job, 0, DEFAULT_TOKEN_LIMIT).into())
+                Ok(job_result(job).into())
             }
             LIST_JOBS => {
                 let params: ListJobsParams = parse(arguments)?;
@@ -144,7 +144,7 @@ impl AwmMcp {
         if as_task && !is_settled(&job.state) {
             Ok(CreateTaskResult::new(self.spawn_task(&job)).into())
         } else {
-            Ok(job_result(job, 0, DEFAULT_TOKEN_LIMIT).into())
+            Ok(job_result(job).into())
         }
     }
 
@@ -172,7 +172,7 @@ impl AwmMcp {
                         Err(TaskExit::Cancelled)
                     }
                     outcome = waiting => Ok(match outcome {
-                        Ok(job) => job_result(job, 0, DEFAULT_TOKEN_LIMIT),
+                        Ok(job) => job_result(job),
                         Err(error) => failure(error),
                     }),
                 }
@@ -216,8 +216,7 @@ impl AwmMcp {
             }
             outcome = waiting => outcome.map_err(failure)?,
         };
-        let limit = params.token_limit.unwrap_or(DEFAULT_TOKEN_LIMIT);
-        Ok(job_result(job, params.token_offset, limit))
+        Ok(job_result(job))
     }
 }
 
@@ -226,8 +225,8 @@ pub fn instructions() -> String {
     let mut text = awm_core::reminder_block();
     text.push_str(
         "These tools check writing: ASD-STE100 Simplified Technical English (check_ste), how \
-         likely text is machine-generated and where (score_slop), and a review of a paper \
-         (review_paper).\n\
+         much a paper's structure looks like that of AI-written papers (score_slop), and a \
+         review of a paper (review_paper).\n\
          Each check runs as a job. The tool that starts it returns a job id; get_job waits for \
          the result, up to 1500 seconds per call, so call it again while the job runs. \
          list_jobs shows your jobs and cancel_job stops one.\n\
@@ -313,10 +312,9 @@ fn parse<T: DeserializeOwned>(arguments: serde_json::Value) -> Result<T, CallToo
 }
 
 /// The result of a tool that returns a job.
-fn job_result(job: Job, token_offset: usize, token_limit: usize) -> CallToolResult {
-    let output = JobOutput::new(job, token_offset, token_limit);
-    let text = render::job(&output.job, output.tokens.as_ref());
-    success(text, &output)
+fn job_result(job: Job) -> CallToolResult {
+    let text = render::job(&job);
+    success(text, &JobOutput { job })
 }
 
 /// A successful result: the reminders, the summary `text` and `output` as

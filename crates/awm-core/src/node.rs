@@ -19,8 +19,8 @@ impl WorkerRole {
     /// Job kinds that workers of this role run.
     pub fn kinds(self) -> &'static [JobKind] {
         match self {
-            Self::Cpu => &[JobKind::Ste],
-            Self::Gpu => &[JobKind::Slop, JobKind::Review],
+            Self::Cpu => &[JobKind::Ste, JobKind::Slop],
+            Self::Gpu => &[JobKind::Review],
         }
     }
 
