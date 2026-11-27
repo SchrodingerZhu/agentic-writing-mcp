@@ -83,7 +83,12 @@ let
 
   cpuWorkerConfig = renderConfig "worker-cpu.toml" (
     workerBase unitNames.worker-cpu cfg.worker.cpu
-    // optionalAttrs (cfg.worker.cpu.slots != null) { slots.ste = cfg.worker.cpu.slots; }
+    // {
+      slots = {
+        inherit (cfg.worker.cpu.slots) slop;
+      }
+      // optionalAttrs (cfg.worker.cpu.slots.ste != null) { inherit (cfg.worker.cpu.slots) ste; };
+    }
   ) cfg.worker.cpu.settings;
 
   gpuWorkerConfig = renderConfig "worker-gpu.toml" (
@@ -401,10 +406,17 @@ in
       enable = mkEnableOption "the CPU worker, which runs ASD-STE100 checks and slop scores";
       serverAddress = serverAddressOption;
       nodeName = nodeNameOption;
-      slots = mkOption {
-        type = types.nullOr types.ints.positive;
-        default = null;
-        description = "Concurrent ASD-STE100 checks; the program default when null.";
+      slots = {
+        ste = mkOption {
+          type = types.nullOr types.ints.positive;
+          default = null;
+          description = "Concurrent ASD-STE100 checks; the program default when null.";
+        };
+        slop = mkOption {
+          type = types.ints.positive;
+          default = 1;
+          description = "Concurrent slop scores.";
+        };
       };
       settings = settingsOption "worker-cpu.toml";
     };

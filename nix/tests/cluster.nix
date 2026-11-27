@@ -95,7 +95,7 @@ in
         inherit serverAddress;
         nodeName = "worker";
         # One job at a time, so that some jobs wait while another runs.
-        slots = 1;
+        slots.ste = 1;
         settings.max_backoff_secs = 5;
       };
     };
