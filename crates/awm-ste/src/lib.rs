@@ -8,5 +8,5 @@
 pub mod check;
 pub mod extract;
 
-pub use check::check;
+pub use check::{ProseView, check, prose_view};
 pub use extract::{Dictionary, EXTRACTOR_VERSION, Entry, ExtractError, PartOfSpeech, Rule, Status};

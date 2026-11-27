@@ -234,6 +234,30 @@ impl Checker {
     }
 }
 
+/// The prose of a source text as the checker reads it: `masked` has the
+/// length of `source`, with everything that is not prose (markup, code, math,
+/// comments, citations, pictures) replaced by spaces, and `blocks` are the
+/// paragraphs, headings, list items and table cells that sentences cannot
+/// cross. Offsets in `masked` are source offsets.
+#[derive(Debug, Clone)]
+pub struct ProseView {
+    pub masked: String,
+    pub blocks: Vec<Range<usize>>,
+}
+
+/// Reduces `source` to prose with the same front ends that the checker uses.
+pub fn prose_view(source: &str, format: TextFormat) -> ProseView {
+    let prose = match resolve(format, source) {
+        TextFormat::Latex => latex::prose(source),
+        TextFormat::Plain => plain(source),
+        _ => markdown::prose(source),
+    };
+    ProseView {
+        masked: prose.masked,
+        blocks: prose.blocks.into_iter().map(|block| block.range).collect(),
+    }
+}
+
 /// The format of the text: the requested one, or LaTeX or Markdown by its
 /// markup.
 fn resolve(format: TextFormat, text: &str) -> TextFormat {
