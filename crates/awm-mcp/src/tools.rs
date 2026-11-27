@@ -142,6 +142,32 @@ impl JobOutput {
     }
 }
 
+/// What every tool returns as structured content. Some agents only show the
+/// structured content to the model, so the reminders and the summary travel
+/// with it; JSON objects keep their keys sorted, which puts `reminders` first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Structured<T> {
+    /// Standing instructions for the agent; they take precedence over the
+    /// findings.
+    pub reminders: Vec<String>,
+    pub result: T,
+    /// The findings in short, as also given in the text content.
+    pub summary: String,
+}
+
+impl<T> Structured<T> {
+    pub fn new(result: T, summary: String) -> Self {
+        Self {
+            reminders: awm_core::REMINDERS
+                .iter()
+                .map(|r| (*r).to_owned())
+                .collect(),
+            result,
+            summary,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct JobListOutput {
     /// Jobs, newest first, without results.
@@ -150,7 +176,7 @@ pub struct JobListOutput {
 
 /// The definitions that `tools/list` returns, in [`TOOLS`] order.
 pub fn definitions() -> Vec<Tool> {
-    let job_output = schema_for_output::<JobOutput>();
+    let job_output = portable(schema_for_output::<Structured<JobOutput>>());
     let submitted = |name: &'static str, description: &'static str, input: Arc<JsonObject>| {
         Tool::new(name, description, input)
             .with_raw_output_schema(job_output.clone())
@@ -165,7 +191,7 @@ pub fn definitions() -> Vec<Tool> {
              the writing rules. Accepts plain text, Markdown or LaTeX; issues point at lines and \
              columns of the original text. Pass the technical nouns and verbs of the field so they \
              are accepted. Starts a job; wait for it with get_job.",
-            schema_for_type::<SteSpec>(),
+            portable(schema_for_type::<SteSpec>()),
         ),
         submitted(
             SCORE_SLOP,
@@ -173,7 +199,7 @@ pub fn definitions() -> Vec<Tool> {
              three signals (Binoculars, an AI-text detector and phrases typical of generated \
              text), a table of sentences and the most suspicious spans with reasons. Starts a \
              job; wait for it with get_job.",
-            schema_for_type::<SlopSpec>(),
+            portable(schema_for_type::<SlopSpec>()),
         ),
         submitted(
             REVIEW_PAPER,
@@ -182,22 +208,22 @@ pub fn definitions() -> Vec<Tool> {
              of sections; call plan_review_context first for long papers and resubmit with \
              exclude_sections or replace_sections. In best mode the job first asks questions; \
              answer them with answer_review_questions. Starts a job; wait for it with get_job.",
-            schema_for_type::<ReviewPaperParams>(),
+            portable(schema_for_type::<ReviewPaperParams>()),
         ),
         Tool::new(
             PLAN_REVIEW_CONTEXT,
             "Split a paper into sections, count the tokens of each and compare the total with \
              the review budget. Lists the sections to cut or condense when the paper is too long. \
              Returns at once.",
-            schema_for_type::<ReviewSpec>(),
+            portable(schema_for_type::<ReviewSpec>()),
         )
-        .with_raw_output_schema(schema_for_output::<ContextPlan>())
+        .with_raw_output_schema(portable(schema_for_output::<Structured<ContextPlan>>()))
         .with_annotations(read_only()),
         Tool::new(
             ANSWER_REVIEW_QUESTIONS,
             "Answer the questions of a best-mode review that awaits input. The review then runs \
              its second pass; wait for it with get_job.",
-            schema_for_type::<AnswerReviewQuestionsParams>(),
+            portable(schema_for_type::<AnswerReviewQuestionsParams>()),
         )
         .with_raw_output_schema(job_output.clone())
         .with_annotations(ToolAnnotations::new().read_only(false).destructive(false)),
@@ -206,7 +232,7 @@ pub fn definitions() -> Vec<Tool> {
             "Get a job and its result, waiting up to wait_seconds (at most 1500) for it to finish \
              or to ask questions. Per-token slop scores come in pages; use token_offset and \
              token_limit for more.",
-            schema_for_type::<GetJobParams>(),
+            portable(schema_for_type::<GetJobParams>()),
         )
         .with_raw_output_schema(job_output.clone())
         .with_annotations(read_only())
@@ -214,7 +240,7 @@ pub fn definitions() -> Vec<Tool> {
         Tool::new(
             CANCEL_JOB,
             "Cancel a queued, running or awaiting-input job.",
-            schema_for_type::<JobIdParams>(),
+            portable(schema_for_type::<JobIdParams>()),
         )
         .with_raw_output_schema(job_output)
         .with_annotations(
@@ -226,11 +252,38 @@ pub fn definitions() -> Vec<Tool> {
         Tool::new(
             LIST_JOBS,
             "List your jobs, newest first, without their results.",
-            schema_for_type::<ListJobsParams>(),
+            portable(schema_for_type::<ListJobsParams>()),
         )
-        .with_raw_output_schema(schema_for_output::<JobListOutput>())
+        .with_raw_output_schema(portable(schema_for_output::<Structured<JobListOutput>>()))
         .with_annotations(read_only()),
     ]
+}
+
+/// Drops the integer `format` values that schemars emits (`uint32`, `uint`,
+/// ...). They are not JSON Schema formats, and some clients warn about each.
+fn portable(schema: Arc<JsonObject>) -> Arc<JsonObject> {
+    fn strip(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(object) => {
+                if object
+                    .get("format")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|format| format.starts_with("uint") || format.starts_with("int"))
+                {
+                    object.remove("format");
+                }
+                object.values_mut().for_each(strip);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    let mut value = serde_json::Value::Object((*schema).clone());
+    strip(&mut value);
+    match value {
+        serde_json::Value::Object(object) => Arc::new(object),
+        _ => schema,
+    }
 }
 
 fn read_only() -> ToolAnnotations {

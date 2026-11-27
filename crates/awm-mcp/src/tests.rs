@@ -325,7 +325,13 @@ async fn lists_the_tools() {
     assert!(review["paper"].is_object() && review["revision_of"].is_object());
     let get_job = &tools[5];
     assert_eq!(get_job["_meta"][tools::MAX_RESULT_SIZE_META], 500_000);
-    assert!(get_job["outputSchema"]["properties"]["job"].is_object());
+    let output = &get_job["outputSchema"]["properties"];
+    assert!(output["reminders"].is_object() && output["result"].is_object());
+    assert!(
+        !serde_json::to_string(&tools)
+            .unwrap()
+            .contains("\"format\":\"uint")
+    );
     assert_eq!(
         get_job["inputSchema"]["properties"]["wait_seconds"]["maximum"],
         tools::MAX_WAIT_SECONDS
@@ -342,10 +348,10 @@ async fn plain_submit_then_wait_with_progress() {
         .await;
     assert_reminders_first(&submitted);
     assert_eq!(
-        submitted["structuredContent"]["job"]["state"]["status"],
+        submitted["structuredContent"]["result"]["job"]["state"]["status"],
         "queued"
     );
-    let id = submitted["structuredContent"]["job"]["id"]
+    let id = submitted["structuredContent"]["result"]["job"]["id"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -364,7 +370,7 @@ async fn plain_submit_then_wait_with_progress() {
         .unwrap();
     assert_reminders_first(&done);
     assert_eq!(
-        done["structuredContent"]["job"]["state"]["status"],
+        done["structuredContent"]["result"]["job"]["state"]["status"],
         "completed"
     );
     assert!(text(&done).contains("ASD-STE100 check: 3 issues"));
@@ -396,7 +402,7 @@ async fn get_job_returns_after_the_wait() {
     let submitted = client
         .call(tools::REVIEW_PAPER, json!({"paper": "# A"}))
         .await;
-    let id = submitted["structuredContent"]["job"]["id"].clone();
+    let id = submitted["structuredContent"]["result"]["job"]["id"].clone();
 
     let started = tokio::time::Instant::now();
     let waited = client
@@ -405,7 +411,7 @@ async fn get_job_returns_after_the_wait() {
     let elapsed = started.elapsed();
     assert!(elapsed >= Duration::from_secs(1) && elapsed < Duration::from_secs(2));
     assert_eq!(
-        waited["structuredContent"]["job"]["state"]["status"],
+        waited["structuredContent"]["result"]["job"]["state"]["status"],
         "running"
     );
 }
@@ -416,7 +422,7 @@ async fn large_results_raise_the_size_limit_and_tokens_are_paged() {
     let mut client = TestClient::start(api, false);
 
     let big = client.call(tools::CHECK_STE, json!({"text": "big"})).await;
-    let id = big["structuredContent"]["job"]["id"].clone();
+    let id = big["structuredContent"]["result"]["job"]["id"].clone();
     let done = client
         .call(tools::GET_JOB, json!({"job_id": id, "wait_seconds": 1}))
         .await;
@@ -424,14 +430,14 @@ async fn large_results_raise_the_size_limit_and_tokens_are_paged() {
     assert!(text(&done).contains("1975 more issues"));
 
     let slop = client.call(tools::SCORE_SLOP, json!({"text": "x"})).await;
-    let id = slop["structuredContent"]["job"]["id"].clone();
+    let id = slop["structuredContent"]["result"]["job"]["id"].clone();
     let page = client
         .call(
             tools::GET_JOB,
             json!({"job_id": id, "wait_seconds": 100, "token_offset": 1000}),
         )
         .await;
-    let structured = &page["structuredContent"];
+    let structured = &page["structuredContent"]["result"];
     assert!(structured["job"]["result"]["tokens"].is_null());
     assert_eq!(structured["tokens"]["offset"], 1000);
     assert_eq!(structured["tokens"]["total"], 1200);
@@ -485,7 +491,7 @@ async fn submit_tools_run_as_tasks() {
     let result = &finished["result"];
     assert_reminders_first(result);
     assert_eq!(
-        result["structuredContent"]["job"]["state"]["status"],
+        result["structuredContent"]["result"]["job"]["state"]["status"],
         "completed"
     );
     assert!(text(result).contains("Binoculars 0.8000"));
@@ -527,6 +533,6 @@ async fn plan_review_context_is_synchronous() {
         .call(tools::PLAN_REVIEW_CONTEXT, json!({"paper": "# A"}))
         .await;
     assert_reminders_first(&plan);
-    assert_eq!(plan["structuredContent"]["overflow"], 200);
+    assert_eq!(plan["structuredContent"]["result"]["overflow"], 200);
     assert!(text(&plan).contains("It is 200 tokens over."));
 }

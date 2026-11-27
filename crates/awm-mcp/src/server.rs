@@ -322,7 +322,7 @@ fn job_result(job: Job, token_offset: usize, token_limit: usize) -> CallToolResu
 /// A successful result: the reminders, the summary `text` and `output` as
 /// structured content.
 fn success(text: String, output: &impl Serialize) -> CallToolResult {
-    let structured = match serde_json::to_value(output) {
+    let structured = match serde_json::to_value(Structured::new(output, text.clone())) {
         Ok(value) => value,
         Err(error) => {
             return failure(JobError::internal(format!(
