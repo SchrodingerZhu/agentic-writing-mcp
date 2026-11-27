@@ -20,7 +20,11 @@ use crate::{Result, ReviewError};
 /// sections and no questions; the caller adds them.
 pub fn parse(raw: &str, mode: ReviewMode, pass: ReviewPass) -> Result<ReviewResult> {
     let parsed = parse_review(raw);
-    if pass == ReviewPass::Final && !parsed.has_review_block && parsed.reviews.is_empty() {
+    if pass == ReviewPass::Final
+        && !parsed.has_review_block
+        && parsed.reviews.is_empty()
+        && parsed.meta_review.summary.is_none()
+    {
         return Err(ReviewError::Parse(
             "the output has neither a review nor simulated reviewers".into(),
         ));
@@ -95,6 +99,15 @@ pub fn parse_review(output: &str) -> ParsedReview {
             .into_iter()
             .map(|part| parse_fields(part).0)
             .collect();
+    }
+    if !parsed.has_review_block && parsed.reviews.is_empty() {
+        // The model sometimes leaves out the opening `\boxed_review{` (it
+        // still writes the closing brace) and writes the fields directly.
+        let (review, decision) = parse_fields(output.trim_end().trim_end_matches('}'));
+        if review.summary.is_some() {
+            parsed.meta_review = review;
+            parsed.decision = parsed.decision.or(decision);
+        }
     }
     parsed
 }
@@ -462,5 +475,18 @@ Reject
         assert_eq!(result.raw_text.as_deref(), Some(STANDARD));
         assert!(parse("no review", ReviewMode::Fast, ReviewPass::Final).is_err());
         assert!(parse("questions only", ReviewMode::Best, ReviewPass::First).is_ok());
+    }
+
+    #[test]
+    fn fields_without_the_review_block_still_parse() {
+        let output = "I will write the review now.\n\n## Summary:\n\nA short summary.\n\n\
+                      ## Rating:\n\n3: reject\n\n## Decision:\n\nReject\n}";
+        let result = parse(output, ReviewMode::Fast, ReviewPass::Final).unwrap();
+        assert_eq!(
+            result.meta_review.summary.as_deref(),
+            Some("A short summary.")
+        );
+        assert_eq!(result.meta_review.ratings.rating, Some(3.0));
+        assert_eq!(result.decision, Some(Decision::Reject));
     }
 }
