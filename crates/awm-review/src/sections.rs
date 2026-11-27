@@ -606,8 +606,14 @@ mod tests {
     #[test]
     fn only_whole_titles_name_the_references() {
         assert_eq!(classify_title("References"), Some(SectionKind::References));
-        assert_eq!(classify_title("7 Bibliography."), Some(SectionKind::References));
-        assert_eq!(classify_title("Reference-counted functional runtimes."), None);
+        assert_eq!(
+            classify_title("7 Bibliography."),
+            Some(SectionKind::References)
+        );
+        assert_eq!(
+            classify_title("Reference-counted functional runtimes."),
+            None
+        );
         assert_eq!(classify_title("References to prior designs"), None);
     }
 
