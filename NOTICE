@@ -22,17 +22,22 @@ constraints in crates/awm-ste/src/check/grammar.rs follow the transformation
 criteria of harper-pos-utils (https://github.com/Automattic/harper,
 Apache-2.0) and apply the model shipped with harper-brill.
 
-crates/awm-slop/data/slop-forensics/ contains word, bigram and trigram lists
-from slop-forensics (https://github.com/sam-paech/slop-forensics, commit
-c313f042620f027d49101da3256bd306b628071a), Copyright (c) 2025 Sam Paech,
-MIT License; see crates/awm-slop/data/slop-forensics/LICENSE.
+The measures in crates/awm-slop (cross-section references, macro
+redundancy, citation isolation and evidence gap, and their aggregate) are
+implemented from their descriptions in Oh et al., "Science or Slop?",
+arXiv:2610.00531, licensed under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/). Their behaviour was checked
+against the per-paper scores that the authors publish for SciSlopBench, and
+the reference quantiles in crates/awm-slop/src/reference.rs were derived by
+scoring that benchmark. The short lists of section-title patterns,
+abbreviations, stop words, environment names and caption phrases that the
+measures match were chosen to reproduce those scores. No code or data from
+the authors' repositories is included.
 
-crates/awm-slop/data/stopwords-en.txt is based on the Snowball English
-stop-word list (https://snowballstem.org), BSD-3-Clause.
-
-The Binoculars score in crates/awm-slop/src/binoculars.rs follows the method
-and reference implementation of Hans et al., "Spotting LLMs With Binoculars"
-(https://github.com/ahans30/Binoculars, BSD-3-Clause).
+The word reuse distance (nDMD) in crates/awm-slop/src/measures/ndmd.rs is
+implemented from its description in Wang, Ding and He, "Ranking Human and
+LLM Texts Using Locality Statistics", Findings of EACL 2026, licensed under
+CC BY 4.0.
 
 awm-review works with the DeepReviewer models of the CycleResearcher /
 DeepReviewer project (https://github.com/zhu-minjun/Researcher). The reviewer

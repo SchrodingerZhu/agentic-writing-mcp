@@ -7,9 +7,13 @@ Protocol (MCP). The checks run asynchronously as jobs on a small cluster:
   ASD-STE100 Simplified Technical English. Issues point at the line and column
   of the LaTeX, Markdown or plain-text source and suggest approved words. See
   [docs/ste.md](docs/ste.md).
-- **Slop score.** Estimates how likely text is machine-generated, and where.
-  It combines Binoculars, a machine-text classifier and phrase lists into
-  scores per sentence and a heat map. See [docs/metrics.md](docs/metrics.md).
+- **Slop score.** Scores how much a paper looks like the papers of AI
+  research agents, against human-written and AI-written papers of a
+  benchmark: references between sections, text repeated from earlier
+  sections, citations that relate no works, results without a concrete
+  example, and how far apart repeated words are. Findings point at the
+  sections, objects and sentences concerned. See
+  [docs/metrics.md](docs/metrics.md).
 - **Paper review.** Reviews a paper with the DeepReviewer model. Papers that
   do not fit the model context come back with a table of sections and their
   token counts, so that the agent can leave out or condense sections.
@@ -30,7 +34,7 @@ agent ──stdio──► awm mcp ──┐                    awm dash / submi
                            │  gRPC over TCP, cluster token
           ┌────────────────┴──────────────────┐
    awm-worker --role cpu               awm-worker --role gpu
-   (ASD-STE100 checks)                 (slop scores, paper reviews)
+   (ASD-STE100 checks, slop scores)    (paper reviews)
 ```
 
 An agent starts `awm mcp` as a stdio MCP server. `awm mcp` and the `awm` CLI
@@ -56,11 +60,11 @@ the job goes back to its queue, up to a limit of attempts. Workers and
 gateways present a shared cluster token; the TCP port is meant for a private
 network such as a WireGuard interface, which the NixOS module can set up.
 
-CPU workers run the ASD-STE100 check. They fetch the specification PDF from
-the server and read the dictionary from it. GPU workers run the slop score
-and the paper review with llama.cpp. They download the models from Hugging
-Face at pinned revisions, convert them to GGUF, keep within a memory budget
-and unload idle models. A GPU worker can be paused from its host even while
+CPU workers run the ASD-STE100 check and the slop score. They fetch the
+specification PDF from the server and read the dictionary from it; the slop
+score needs no model. GPU workers run the paper review with llama.cpp. They
+download the model from Hugging Face at a pinned revision, convert it to
+GGUF, keep within a memory budget and unload it when idle. A GPU worker can be paused from its host even while
 the server is unreachable; the pause frees GPU memory and persists across
 restarts.
 
@@ -222,7 +226,6 @@ are rejected at start-up. Some keys that are often changed:
 | worker | `slots.ste`, `slots.slop`, `slots.review` | 2, 1, 1 |
 | GPU worker | `gpu.idle_unload_secs` | 1200 |
 | GPU worker | `gpu.review_context` (tokens per review slot) | 65536 |
-| GPU worker | `gpu.slop_thresholds.*` | published values; see `awm calibrate slop` |
 | GPU worker | `gpu.models.*` | pinned Hugging Face repositories and revisions |
 
 ## MCP tools
@@ -242,11 +245,11 @@ The tools:
 | Tool | What it does |
 |---|---|
 | `check_ste` | Starts an ASD-STE100 check of plain text, Markdown or LaTeX. Takes the technical nouns and verbs of the field, and the writing type (`procedural`, `descriptive` or `auto`). |
-| `score_slop` | Starts a slop score: document scores with their thresholds, a sentence table and the most suspicious spans with reasons; optionally per-token scores. |
+| `score_slop` | Starts a slop score of a paper, preferably LaTeX with every `\input` inlined: an aggregate score and each measure, with where the benchmark's human-written and AI-written papers score, and the flagged units by line and column. |
 | `review_paper` | Starts a DeepReviewer review in `fast`, `standard` or `best` mode. `revision_of` names the review of an earlier version, to reuse its GPU's cache. |
 | `plan_review_context` | Returns at once with the sections of a paper, their token counts, the budget and suggested cuts. |
 | `answer_review_questions` | Answers the questions of a Best-mode review; the second pass then runs. |
-| `get_job` | Gets a job and its result, waiting up to `wait_seconds` (at most 1500) and sending progress notifications meanwhile. Per-token slop scores come in pages. |
+| `get_job` | Gets a job and its result, waiting up to `wait_seconds` (at most 1500) and sending progress notifications meanwhile. |
 | `cancel_job` | Cancels a queued, running or awaiting-input job. |
 | `list_jobs` | Lists your jobs, newest first. |
 
@@ -267,7 +270,7 @@ and starts with a short text, which begins with these two reminders:
 
 ```sh
 awm submit ste notes.md --wait --noun actuator --verb calibrate
-awm submit slop draft.tex --wait
+awm submit slop paper.tex --wait
 awm submit review paper.tex --mode best
 awm jobs                      # your jobs; --all for every user's (admins)
 awm job show ID --file paper.tex
@@ -302,12 +305,6 @@ you resume the worker or the `--for` time ends, across restarts. Pausing the
 local worker goes through its control socket and works while the server is
 unreachable.
 
-The published slop thresholds come from text written before recent models,
-which detectors catch less often. `awm calibrate slop DIR` scores the
-human-written documents (`.txt`, `.md`, `.tex`) under `DIR` and prints
-thresholds that flag at most 1 % of them (`--fpr` sets another rate), as a
-`[gpu.slop_thresholds]` table for the GPU worker configuration. It needs at
-least 100 documents for 1 %. See [docs/metrics.md](docs/metrics.md).
 
 ## Building
 
@@ -326,7 +323,7 @@ llama.cpp and pandoc:
 
 ```sh
 nix develop -c cargo build --workspace
-nix develop -c cargo test --workspace --features awm-worker/link
+nix develop -c cargo test --workspace --features awm-worker/gpu
 ```
 
 ## Licensing
@@ -347,6 +344,6 @@ Some inputs are not part of this project and come with their own terms:
   labelled as AI-generated, so every review result carries that label. The
   reviewer prompts are not included either: the GPU worker downloads them from
   the upstream repository at a pinned commit and checks their hash.
-- **Other models.** Binoculars uses Falcon-7B and Falcon-7B-Instruct, and the
-  classifier is desklib's AI text detector. The GPU worker downloads them from
-  Hugging Face at pinned revisions; their licenses apply.
+- **SciSlopBench.** The reference values of the slop score come from
+  scoring the benchmark's papers; neither the papers nor the authors' code
+  are included.
