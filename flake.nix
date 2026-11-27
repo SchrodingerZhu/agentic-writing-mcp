@@ -66,6 +66,9 @@
             touch $out
           '';
         }
+        // pkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
+          cluster = pkgs.testers.runNixOSTest (import ./nix/tests/cluster.nix self);
+        }
       );
 
       devShells = forAllSystems (
