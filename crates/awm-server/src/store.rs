@@ -191,6 +191,7 @@ impl JobRecord {
                 JobState::Completed { cached }
             }
             (state, Transition::Failed(error)) if state.is_active() => JobState::Failed(error),
+            (JobState::Running { .. }, Transition::Returned) => JobState::Queued,
             (JobState::Running { .. }, Transition::Requeued(error)) => {
                 if !error.is_retryable() {
                     JobState::Failed(error)
@@ -272,6 +273,10 @@ pub enum Transition {
     /// The worker was lost or reported a retryable error; running to queued,
     /// or to failed once the attempts are used up.
     Requeued(JobError),
+    /// The job was handed back for a reason unrelated to the job itself
+    /// (its worker was paused at once); running to queued without counting
+    /// towards the attempt limit.
+    Returned,
     Cancelled,
 }
 
@@ -286,7 +291,7 @@ impl Transition {
             Self::AnswerTimeout => "end the question time of",
             Self::Completed { .. } => "complete",
             Self::Failed(_) => "fail",
-            Self::Requeued(_) => "requeue",
+            Self::Requeued(_) | Self::Returned => "requeue",
             Self::Cancelled => "cancel",
         }
     }

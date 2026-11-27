@@ -526,7 +526,11 @@ impl State {
             tracing::debug!(%job, attempt, "failure of a job the worker does not hold");
             return;
         }
-        if error.is_retryable() {
+        if matches!(error.code, ErrorCode::Unavailable | ErrorCode::ResourceExhausted) {
+            // The worker handed the job back (paused, draining, full or
+            // shutting down); that is not the job's fault.
+            self.return_job(env, job, &error.message, now);
+        } else if error.is_retryable() {
             self.requeue(env, job, error, now);
         } else {
             tracing::info!(%job, %error, "job failed");
@@ -610,12 +614,7 @@ impl State {
         if let NodeAction::Pause { now: true, .. } = action {
             for job in self.jobs_of(id) {
                 self.send_cancel(id, job, "the worker was paused");
-                self.requeue(
-                    env,
-                    job,
-                    JobError::new(ErrorCode::Unavailable, "the worker was paused"),
-                    now,
-                );
+                self.return_job(env, job, "the worker was paused", now);
             }
         }
         self.event(format!("{id} is {}", describe(state)));
@@ -890,9 +889,25 @@ impl State {
     /// Puts a running job back into its queue, or fails it when its attempts
     /// are used up.
     fn requeue(&mut self, env: &Env, job: JobId, error: JobError, now: Instant) {
+        self.put_back(env, job, error.message.clone(), Transition::Requeued(error), now);
+    }
+
+    /// Puts a running job back into its queue without counting the attempt,
+    /// for hand-backs that are not the job's fault.
+    fn return_job(&mut self, env: &Env, job: JobId, reason: &str, now: Instant) {
+        self.put_back(env, job, reason.to_owned(), Transition::Returned, now);
+    }
+
+    fn put_back(
+        &mut self,
+        env: &Env,
+        job: JobId,
+        reason: String,
+        transition: Transition,
+        now: Instant,
+    ) {
         self.running.remove(&job);
-        let reason = error.message.clone();
-        match env.transition(job, Transition::Requeued(error)) {
+        match env.transition(job, transition) {
             Ok(record) if record.state == JobState::Queued => {
                 self.event(format!("job {job} requeued: {reason}"));
                 if let Err(error) = self.enqueue(env, &record, None, now) {

@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use awm_client::{ClusterToken, MAX_MESSAGE_SIZE};
 use awm_core::config::local_hostname;
-use awm_core::{JobError, JobState, ServerConfig};
+use awm_core::{JobError, ServerConfig};
 use awm_proto::pb::client_service_server::ClientServiceServer;
 use awm_proto::pb::worker_service_server::WorkerServiceServer;
 use tokio::net::{TcpListener, UnixListener};
@@ -78,26 +78,6 @@ impl Services {
             submit_lock: Mutex::new(()),
         }
     }
-
-    /// Queues the jobs that the store holds as queued, after a restart.
-    /// Running and awaiting-input jobs stay with the scheduler's sessions
-    /// and timers.
-    pub fn recover(&self) -> Result<()> {
-        let active = self.store.active()?;
-        let mut queued = 0;
-        for record in &active {
-            if record.state == JobState::Queued {
-                self.scheduler.enqueue(record)?;
-                queued += 1;
-            }
-        }
-        tracing::info!(
-            queued,
-            others = active.len() - queued,
-            "recovered active jobs"
-        );
-        Ok(())
-    }
 }
 
 /// Runs the server until SIGINT or SIGTERM.
@@ -121,12 +101,16 @@ pub async fn run_server(config: ServerConfig) -> anyhow::Result<()> {
         credentials.as_deref(),
     )?);
     let events = JobEvents::new();
-    let scheduler: Arc<dyn Scheduler> = Arc::new(QueueScheduler::new(SchedulerDeps {
+    let scheduler = Arc::new(QueueScheduler::new(SchedulerDeps {
         store: store.clone(),
         cache: cache.clone(),
         events: events.clone(),
         jobs: config.jobs.clone(),
     }));
+    // Requeues queued jobs, waits for running ones to be re-attached by their
+    // workers, and restarts the answer timeouts of reviews awaiting input.
+    scheduler.recover()?;
+    let scheduler: Arc<dyn Scheduler> = scheduler;
     let services = Arc::new(Services::new(
         config.clone(),
         Authenticator::new(config.clone(), token, host),
@@ -136,7 +120,6 @@ pub async fn run_server(config: ServerConfig) -> anyhow::Result<()> {
         artifacts,
         events,
     ));
-    services.recover()?;
     tokio::spawn(store::purge_periodically(
         services.store.clone(),
         config.jobs.retention_days,
