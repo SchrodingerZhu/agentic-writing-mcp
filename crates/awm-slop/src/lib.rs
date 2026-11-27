@@ -13,6 +13,9 @@ pub mod calibrate;
 pub mod detector;
 pub mod heatmap;
 pub mod markers;
+mod text;
+
+use std::path::PathBuf;
 
 use awm_core::{ErrorCode, JobError};
 
@@ -22,6 +25,8 @@ pub enum SlopError {
     Llama(#[from] awm_llama::Error),
     #[error(transparent)]
     Candle(#[from] candle_core::Error),
+    #[error("cannot load model files from {}: {message}", path.display())]
+    ModelFiles { path: PathBuf, message: String },
     #[error("tokenizer: {0}")]
     Tokenizer(String),
     #[error("{0}")]
@@ -39,7 +44,7 @@ impl From<SlopError> for JobError {
         let code = match &error {
             SlopError::InvalidInput(_) => ErrorCode::InvalidInput,
             SlopError::Unimplemented(_) => ErrorCode::Unimplemented,
-            SlopError::Cancelled => ErrorCode::Unavailable,
+            SlopError::Cancelled | SlopError::ModelFiles { .. } => ErrorCode::Unavailable,
             SlopError::Llama(_) | SlopError::Candle(_) | SlopError::Tokenizer(_) => {
                 ErrorCode::Internal
             }
