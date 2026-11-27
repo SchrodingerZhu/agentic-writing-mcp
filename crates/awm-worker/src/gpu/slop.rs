@@ -278,8 +278,15 @@ impl SlopExecutor {
             let joined = |error: tokio::task::JoinError| {
                 JobError::internal(format!("scoring failed: {error}"))
             };
+            let binoculars = match terms.map_err(joined)? {
+                Ok(terms) => terms,
+                // A paragraph of a single token (a leftover of the markup) has
+                // no Binoculars terms; the other paragraphs still count.
+                Err(SlopError::InvalidInput(_)) => TokenTerms::default(),
+                Err(error) => return Err(error.into()),
+            };
             let paragraph = Arc::new(ParagraphSignals {
-                binoculars: terms.map_err(joined)??,
+                binoculars,
                 detector: output.map_err(joined)??,
             });
             self.cache.insert(keys[i], paragraph.clone());
