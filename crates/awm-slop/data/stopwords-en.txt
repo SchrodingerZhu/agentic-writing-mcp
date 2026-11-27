@@ -1,6 +1,12 @@
-# English stop words of the NLTK stopwords corpus (itself derived from the
-# Snowball stop-word lists). slop-forensics removes these words before it
-# counts n-grams, so matching its n-gram lists must remove them too.
+# English stop words: the Snowball English stop-word list
+# (https://snowballstem.org/algorithms/english/stop.txt, BSD-3-Clause,
+# Copyright (c) 2001 Dr Martin Porter, (c) 2004-2025 Richard Boulton and
+# Snowball contributors), adjusted to the tokenization of the slop-forensics
+# n-gram lists, which remove stop words before counting: words are split at
+# apostrophes, so the stems of negative contractions ("aren", "didn", "won")
+# and the clitics ("d", "ll", "m", "re", "s", "t", "ve", "y") are stop words;
+# "can", "will", "just" and "now" are stop words; whole contracted forms and
+# "cannot", "could", "ought", "would" are not.
 a
 about
 above

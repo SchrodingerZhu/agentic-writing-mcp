@@ -3,3 +3,44 @@ Copyright 2026 Schrodinger ZHU Yifan
 
 This product is dual-licensed under the MIT License (LICENSE-MIT) and the
 Apache License, Version 2.0 (LICENSE-APACHE), at your option.
+
+Third-party material
+--------------------
+
+The ASD-STE100 dictionary parser in crates/awm-ste/src/extract is a port of
+the ASD-STE100 importer of memelint (https://github.com/antimemes/memelint,
+crates/memelint-import/src/ste100), Copyright (c) 2026 memelint contributors,
+licensed under the Apache License, Version 2.0 (memelint is dual-licensed
+MIT OR Apache-2.0).
+
+The ASD-STE100 rule checks in crates/awm-ste/src/check, their word lists, and
+the labelled test cases and corpus in crates/awm-ste/tests/data/ste-cli are
+derived from ste-cli (https://github.com/TudorAndrei/ste-cli),
+Copyright (c) 2026 Tudor Andrei Dumitrascu, licensed under the MIT License;
+the license text is in crates/awm-ste/tests/data/ste-cli/LICENSE. The tagging
+constraints in crates/awm-ste/src/check/grammar.rs follow the transformation
+criteria of harper-pos-utils (https://github.com/Automattic/harper,
+Apache-2.0) and apply the model shipped with harper-brill.
+
+crates/awm-slop/data/slop-forensics/ contains word, bigram and trigram lists
+from slop-forensics (https://github.com/sam-paech/slop-forensics, commit
+c313f042620f027d49101da3256bd306b628071a), Copyright (c) 2025 Sam Paech,
+MIT License; see crates/awm-slop/data/slop-forensics/LICENSE.
+
+crates/awm-slop/data/stopwords-en.txt is based on the Snowball English
+stop-word list (https://snowballstem.org), BSD-3-Clause.
+
+The Binoculars score in crates/awm-slop/src/binoculars.rs follows the method
+and reference implementation of Hans et al., "Spotting LLMs With Binoculars"
+(https://github.com/ahans30/Binoculars, BSD-3-Clause).
+
+awm-review works with the DeepReviewer models of the CycleResearcher /
+DeepReviewer project (https://github.com/zhu-minjun/Researcher). The reviewer
+prompts are not included in this software: at run time it downloads
+ai_researcher/deep_reviewer.py from that repository at a pinned commit,
+checks its hash and reads the prompts from it. The model weights are not
+included either and come with their own license. Reviews are labelled
+"AI-generated review (DeepReviewer-14B)".
+
+The ASD-STE100 specification is not included. Users supply their own copy;
+the dictionary is extracted from it at run time.

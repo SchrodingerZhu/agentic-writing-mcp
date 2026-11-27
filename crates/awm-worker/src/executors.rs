@@ -317,6 +317,7 @@ pub use gpu_setup::gpu_executors;
 #[cfg(test)]
 mod tests {
     use awm_core::{JobId, SteSpec, TextFormat, WritingType};
+    use awm_ste::extract::Meaning;
     use awm_ste::{Entry, PartOfSpeech, Status};
 
     use super::*;
@@ -324,13 +325,18 @@ mod tests {
     fn dictionary() -> Dictionary {
         let entry = Entry {
             word: "close".into(),
+            qualifier: None,
             part_of_speech: PartOfSpeech::Verb,
             status: Status::Approved,
             forms: vec!["closes".into()],
-            meaning: Some("to move to a shut position".into()),
+            meanings: vec![Meaning {
+                text: "to move to a shut position".into(),
+                examples: vec![],
+            }],
             alternatives: vec![],
-            ste_example: None,
-            non_ste_example: None,
+            help: vec![],
+            examples: vec![],
+            page: 1,
         };
         Dictionary::from_parts("ab".into(), vec![entry], vec![])
     }
