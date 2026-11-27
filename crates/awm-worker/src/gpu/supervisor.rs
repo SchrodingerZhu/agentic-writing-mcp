@@ -510,6 +510,8 @@ fn unavailable(message: impl Into<String>) -> JobError {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     fn options() -> LlamaServerOptions {
@@ -552,6 +554,55 @@ mod tests {
         assert_eq!(restart_delay(3), Duration::from_secs(4));
         assert_eq!(restart_delay(40), MAX_RESTART_DELAY);
         assert_eq!(random_key().len(), 64);
+    }
+
+    /// Runs a real server when `AWM_LLAMA_SERVER` names the executable and
+    /// `AWM_TEST_GGUF` a small model.
+    #[tokio::test]
+    async fn real_server_starts_and_stops() {
+        let (Some(binary), Some(model)) = (
+            std::env::var_os("AWM_LLAMA_SERVER"),
+            std::env::var_os("AWM_TEST_GGUF"),
+        ) else {
+            eprintln!("skipped: AWM_LLAMA_SERVER and AWM_TEST_GGUF are not set");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let server = LlamaServer::new(
+            "test".into(),
+            LlamaServerOptions {
+                binary: binary.into(),
+                model: model.into(),
+                slot_context: 512,
+                slots: 1,
+                cache_ram_mib: Some(64),
+                slot_save_dir: dir.path().join("slots"),
+                extra_args: Vec::new(),
+            },
+            1 << 30,
+        );
+        server.start().await.unwrap();
+        let endpoint = server.endpoint().unwrap();
+        let http = reqwest::Client::new();
+        let models = format!("{}/v1/models", endpoint.base_url);
+        let anonymous = http.get(&models).send().await.unwrap();
+        assert_eq!(anonymous.status(), reqwest::StatusCode::UNAUTHORIZED);
+        let authorized = http
+            .get(&models)
+            .bearer_auth(&endpoint.api_key)
+            .send()
+            .await
+            .unwrap();
+        assert!(authorized.status().is_success());
+
+        // Starting again keeps the running server.
+        server.start().await.unwrap();
+        assert_eq!(server.endpoint().unwrap().generation, endpoint.generation);
+
+        server.stop().await.unwrap();
+        assert_eq!(server.health().await, Health::Stopped);
+        let pid = endpoint.pid.unwrap();
+        assert!(!Path::new(&format!("/proc/{pid}")).exists());
     }
 
     #[tokio::test]
