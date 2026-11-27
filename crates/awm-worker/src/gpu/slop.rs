@@ -25,6 +25,10 @@ use super::residency::Residency;
 use super::{Backend, BackendMemory, Health};
 use crate::executors::{Executor, ProgressSink};
 
+/// Version of how results are computed from the models: prose extraction,
+/// aggregation and parsing. Reported with the model ids, which go into the
+/// cache key, so a change here invalidates cached results.
+const ANALYSIS_VERSION: &str = "slop-analysis-2";
 /// Name of the Binoculars backend in the residency.
 pub const BINOCULARS: &str = "binoculars";
 /// Name of the detector backend in the residency.
@@ -304,7 +308,9 @@ impl Executor for SlopExecutor {
     }
 
     fn model_ids(&self) -> Vec<String> {
-        self.model_ids.clone()
+        let mut ids = self.model_ids.clone();
+        ids.push(ANALYSIS_VERSION.to_owned());
+        ids
     }
 
     #[tracing::instrument(skip_all, fields(job = %job.job_id, attempt = job.attempt))]
@@ -469,9 +475,9 @@ mod tests {
 
     #[test]
     fn report_spans_point_into_the_source() {
-        let source = "# Intro\n\nThe *quick* fox.\n";
+        let source = "# The introduction\n\nThe *quick* brown fox.\n";
         let prose = Prose::new(source, TextFormat::Markdown);
-        assert_eq!(prose.text, "# Intro\n\nThe quick fox.\n");
+        assert_eq!(prose.text, "The quick brown fox.\n");
         let start = prose.text.find("quick").unwrap();
         let index = LineIndex::new(&prose.text);
         let mut report = SlopReport {

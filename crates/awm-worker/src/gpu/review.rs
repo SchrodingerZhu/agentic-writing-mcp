@@ -17,6 +17,10 @@ use super::residency::{Residency, ResidencyGuard};
 use super::supervisor::{Endpoint, LlamaServer};
 use crate::executors::{ContextPlanner, Executor, ProgressSink};
 
+/// Version of how results are computed from the models: prose extraction,
+/// aggregation and parsing. Reported with the model ids, which go into the
+/// cache key, so a change here invalidates cached results.
+const ANALYSIS_VERSION: &str = "review-analysis-2";
 /// Name of the reviewer backend in the residency.
 pub const REVIEWER: &str = "reviewer";
 
@@ -166,7 +170,9 @@ impl Executor for ReviewExecutor {
     }
 
     fn model_ids(&self) -> Vec<String> {
-        self.model_ids.clone()
+        let mut ids = self.model_ids.clone();
+        ids.push(ANALYSIS_VERSION.to_owned());
+        ids
     }
 
     #[tracing::instrument(skip_all, fields(job = %job.job_id, attempt = job.attempt))]

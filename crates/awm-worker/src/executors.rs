@@ -220,7 +220,10 @@ impl Executor for SteExecutor {
     }
 
     fn model_ids(&self) -> Vec<String> {
-        vec![self.dictionary.id()]
+        vec![
+            self.dictionary.id(),
+            awm_ste::check::ENGINE_VERSION.to_owned(),
+        ]
     }
 
     async fn run(
@@ -298,7 +301,10 @@ mod tests {
     #[tokio::test]
     async fn ste_executor_checks_text() {
         let executor = SteExecutor::new(Arc::new(dictionary()));
-        assert_eq!(executor.model_ids(), ["ste-dictionary:ab:v1"]);
+        assert_eq!(
+            executor.model_ids(),
+            ["ste-dictionary:ab:v1", awm_ste::check::ENGINE_VERSION]
+        );
         let job = Assignment {
             job_id: JobId::new(),
             attempt: 1,

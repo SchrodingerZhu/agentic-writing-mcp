@@ -32,7 +32,9 @@ use crate::extract::Dictionary;
 
 /// Changes when the checks change, so that cached unit results of an older
 /// version are not used.
-const ENGINE_VERSION: &str = "awm-ste-check-1";
+/// Version of the checker; part of every cache key, so results computed by
+/// an older checker are not reused.
+pub const ENGINE_VERSION: &str = "awm-ste-check-2";
 
 /// Units that the shared checker keeps.
 const DEFAULT_CACHE_UNITS: usize = 16 * 1024;
