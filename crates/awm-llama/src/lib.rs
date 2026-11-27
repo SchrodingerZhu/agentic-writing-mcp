@@ -4,7 +4,7 @@
 //! Without the `link` feature the crate builds without llama.cpp and every
 //! constructor fails with [`Error::NotLinked`].
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Raw bindings generated from `llama.h`.
 #[cfg(feature = "link")]
@@ -20,6 +20,18 @@ pub mod sys {
     include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
 }
 
+#[cfg(feature = "link")]
+mod linked;
+#[cfg(feature = "link")]
+use linked as imp;
+
+#[cfg(not(feature = "link"))]
+mod unlinked;
+#[cfg(not(feature = "link"))]
+use unlinked as imp;
+
+pub use imp::{Context, Model, init};
+
 /// A token id of a model's vocabulary.
 pub type Token = i32;
 
@@ -29,23 +41,25 @@ pub enum Error {
     NotLinked,
     #[error("cannot load the model {}", .0.display())]
     Load(PathBuf),
-    #[error("llama.cpp failed: {0}")]
-    Llama(String),
-    #[error("{0} is not implemented")]
-    Unimplemented(&'static str),
+    #[error("cannot create a llama.cpp context")]
+    ContextInit,
+    #[error("text of {0} bytes is too long to tokenize")]
+    TextTooLong(usize),
+    #[error("tokenization failed")]
+    Tokenize,
+    #[error("token {0} is not in the vocabulary")]
+    InvalidToken(Token),
+    #[error("batch of {len} tokens exceeds the batch size {max}")]
+    BatchTooLarge { len: usize, max: usize },
+    #[error("the context is full")]
+    ContextFull,
+    #[error("llama_decode failed with code {0}")]
+    Decode(i32),
+    #[error("no logits were kept for batch index {0}")]
+    NoLogits(usize),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
-
-/// Initializes the llama.cpp backends once per process. Every constructor
-/// calls it.
-pub fn init() -> Result<()> {
-    if cfg!(feature = "link") {
-        Err(Error::Unimplemented("backend initialization"))
-    } else {
-        Err(Error::NotLinked)
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelParams {
@@ -63,45 +77,14 @@ impl Default for ModelParams {
     }
 }
 
-/// A loaded model. It is safe to share between threads; each thread
-/// evaluates through its own [`Context`].
-pub struct Model {
-    _private: (),
-}
-
-impl Model {
-    pub fn load(path: &Path, params: &ModelParams) -> Result<Self> {
-        let _ = (path, params);
-        init()?;
-        Err(Error::Unimplemented("model loading"))
-    }
-
-    /// Size of the vocabulary, the length of one row of logits.
-    pub fn n_vocab(&self) -> usize {
-        0
-    }
-
-    /// Tokenizes `text`, adding the model's special tokens, such as BOS, when
-    /// `add_special` is set.
-    pub fn tokenize(&self, text: &str, add_special: bool) -> Result<Vec<Token>> {
-        let _ = (text, add_special);
-        Err(Error::Unimplemented("tokenization"))
-    }
-
-    /// The bytes that `token` stands for.
-    pub fn token_bytes(&self, token: Token) -> Result<Vec<u8>> {
-        let _ = token;
-        Err(Error::Unimplemented("detokenization"))
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContextParams {
     /// Context length in tokens.
     pub n_ctx: u32,
-    /// Tokens evaluated per batch.
+    /// Tokens evaluated per batch; the context keeps logits for at most this
+    /// many positions at a time.
     pub n_batch: u32,
-    /// CPU threads; `None` lets llama.cpp choose.
+    /// CPU threads; `None` uses every available CPU.
     pub threads: Option<u32>,
 }
 
@@ -126,32 +109,6 @@ impl Logits {
     pub fn row(&self, i: usize) -> &[f32] {
         &self.data[i * self.n_vocab..(i + 1) * self.n_vocab]
     }
-}
-
-/// An evaluation context with its own KV cache.
-pub struct Context<'m> {
-    model: &'m Model,
-}
-
-impl<'m> Context<'m> {
-    pub fn new(model: &'m Model, params: &ContextParams) -> Result<Self> {
-        let _ = (model, params);
-        Err(Error::Unimplemented("context creation"))
-    }
-
-    pub fn model(&self) -> &'m Model {
-        self.model
-    }
-
-    /// Evaluates `tokens` after the tokens the context already holds, and
-    /// returns the logits of every evaluated position.
-    pub fn eval(&mut self, tokens: &[Token]) -> Result<Logits> {
-        let _ = tokens;
-        Err(Error::Unimplemented("evaluation"))
-    }
-
-    /// Forgets the evaluated tokens.
-    pub fn clear(&mut self) {}
 }
 
 #[cfg(test)]

@@ -418,6 +418,7 @@ mod tests {
                 offsets: offsets.clone(),
                 nll: vec![1.0; tokens],
                 xent: vec![2.0; tokens],
+                ..TokenTerms::default()
             },
             detector: DetectorOutput {
                 probability: 0.0,
