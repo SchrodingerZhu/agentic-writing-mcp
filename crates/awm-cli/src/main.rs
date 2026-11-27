@@ -103,16 +103,20 @@ enum Command {
 enum McpCommand {
     /// Register `awm mcp` with Claude Code and Codex for the current user.
     Install {
-        /// Skip Claude Code.
+        /// Which agent to register with.
+        #[arg(long, value_enum, default_value_t = McpClient::All)]
+        client: McpClient,
+        /// Report what would change and exit non-zero if anything would.
         #[arg(long)]
-        no_claude: bool,
-        /// Skip Codex.
-        #[arg(long)]
-        no_codex: bool,
-        /// Show the changes without making them.
-        #[arg(long)]
-        dry_run: bool,
+        check: bool,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum McpClient {
+    Claude,
+    Codex,
+    All,
 }
 
 #[derive(Debug, Args)]

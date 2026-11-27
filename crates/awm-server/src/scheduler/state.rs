@@ -526,7 +526,10 @@ impl State {
             tracing::debug!(%job, attempt, "failure of a job the worker does not hold");
             return;
         }
-        if matches!(error.code, ErrorCode::Unavailable | ErrorCode::ResourceExhausted) {
+        if matches!(
+            error.code,
+            ErrorCode::Unavailable | ErrorCode::ResourceExhausted
+        ) {
             // The worker handed the job back (paused, draining, full or
             // shutting down); that is not the job's fault.
             self.return_job(env, job, &error.message, now);
@@ -889,7 +892,13 @@ impl State {
     /// Puts a running job back into its queue, or fails it when its attempts
     /// are used up.
     fn requeue(&mut self, env: &Env, job: JobId, error: JobError, now: Instant) {
-        self.put_back(env, job, error.message.clone(), Transition::Requeued(error), now);
+        self.put_back(
+            env,
+            job,
+            error.message.clone(),
+            Transition::Requeued(error),
+            now,
+        );
     }
 
     /// Puts a running job back into its queue without counting the attempt,

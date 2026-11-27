@@ -14,8 +14,8 @@ use jiff::Timestamp;
 
 use crate::wait::{ProgressLine, wait_for_job};
 use crate::{
-    Cli, Command, Format, JobCommand, McpCommand, Mode, ShowOptions, SubmitCommand, SubmitOptions,
-    Writing, input, render,
+    Cli, Command, Format, JobCommand, McpClient, McpCommand, Mode, ShowOptions, SubmitCommand,
+    SubmitOptions, Writing, input, render,
 };
 
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
@@ -30,22 +30,20 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         }
         Command::Mcp { command: None } => awm_mcp::serve_stdio(socket).await,
         Command::Mcp {
-            command:
-                Some(McpCommand::Install {
-                    no_claude,
-                    no_codex,
-                    dry_run,
-                }),
+            command: Some(McpCommand::Install { client, check }),
         } => {
             let report = awm_mcp::install(&awm_mcp::InstallOptions {
                 command: std::env::current_exe()?,
-                claude: !no_claude,
-                codex: !no_codex,
+                claude: client != McpClient::Codex,
+                codex: client != McpClient::Claude,
                 codex_config: None,
-                dry_run,
+                dry_run: check,
             })?;
-            for change in report.changes {
-                println!("{change}");
+            for line in report.changes.iter().chain(&report.notes) {
+                println!("{line}");
+            }
+            if check && !report.is_current() {
+                anyhow::bail!("the MCP registration is not up to date");
             }
             Ok(())
         }
