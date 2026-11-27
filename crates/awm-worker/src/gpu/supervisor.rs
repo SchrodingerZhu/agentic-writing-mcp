@@ -20,10 +20,6 @@ use tracing::{Instrument, debug, info, info_span, warn};
 
 use super::{Backend, BackendMemory, Health};
 
-/// Slot contexts above this length make llama.cpp use the long RoPE factors
-/// of LongRoPE models such as Phi-4.
-pub const MIN_SLOT_CONTEXT: u32 = 16_385;
-
 /// Prompt-cache tokens that a request must share with a cached prompt before
 /// the server reuses the cache by shifting it.
 const CACHE_REUSE_TOKENS: u32 = 256;

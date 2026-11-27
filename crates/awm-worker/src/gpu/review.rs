@@ -9,11 +9,11 @@ use awm_core::{
     Assignment, ContextPlan, ErrorCode, JobError, JobKind, JobResult, JobSpec, Progress,
     ReviewMode, ReviewResult, ReviewSpec, TextFormat,
 };
-use awm_review::{LlamaServerClient, Reviewer, TokenCounter};
+use awm_review::{PromptSet, Reviewer, TokenCounter};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
-use super::residency::Residency;
+use super::residency::{Residency, ResidencyGuard};
 use super::supervisor::{Endpoint, LlamaServer};
 use crate::executors::{ContextPlanner, Executor, ProgressSink};
 
@@ -25,10 +25,9 @@ pub struct ReviewExecutor {
     residency: Arc<Residency>,
     server: Arc<LlamaServer>,
     tokenizer: PathBuf,
+    prompts: PromptSet,
     slot_context: u32,
     model_ids: Vec<String>,
-    /// Plans without a server; planning only counts tokens.
-    planner: Arc<Reviewer>,
     /// The reviewer for the current server launch.
     live: Mutex<Option<(u64, Arc<Reviewer>)>>,
 }
@@ -40,22 +39,24 @@ impl ReviewExecutor {
         residency: Arc<Residency>,
         server: Arc<LlamaServer>,
         tokenizer: &Path,
+        prompts: PromptSet,
         model_ids: Vec<String>,
     ) -> Result<Self, JobError> {
+        if !tokenizer.is_file() {
+            return Err(JobError::internal(format!(
+                "the reviewer has no tokenizer at {}",
+                tokenizer.display()
+            )));
+        }
         let slot_context = server.options().slot_context;
-        let planner = Reviewer::new(
-            LlamaServerClient::new(String::new(), String::new()),
-            TokenCounter::from_file(tokenizer)?,
-            slot_context,
-        );
         residency.add(server.clone());
         Ok(Self {
             residency,
             server,
             tokenizer: tokenizer.to_owned(),
+            prompts,
             slot_context,
             model_ids,
-            planner: Arc::new(planner),
             live: Mutex::new(None),
         })
     }
@@ -83,11 +84,33 @@ impl ReviewExecutor {
             .map_err(|error| {
                 JobError::internal(format!("loading the tokenizer failed: {error}"))
             })??;
-        let reviewer = Arc::new(Reviewer::new(endpoint.client(), counter, self.slot_context));
+        let reviewer = Arc::new(Reviewer::new(
+            endpoint.client(),
+            counter,
+            self.prompts.clone(),
+            self.slot_context,
+        ));
         if let Ok(mut live) = self.live.lock() {
             *live = Some((endpoint.generation, reviewer.clone()));
         }
         Ok(reviewer)
+    }
+
+    /// Loads the model unless it is loaded, and returns the reviewer with
+    /// the guard that keeps the model loaded.
+    async fn live_reviewer(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<(ResidencyGuard, Arc<Reviewer>), JobError> {
+        let guard = tokio::select! {
+            guard = self.residency.acquire(REVIEWER) => guard?,
+            () = cancel.cancelled() => {
+                return Err(JobError::new(ErrorCode::Unavailable, "cancelled"));
+            }
+        };
+        let endpoint = self.server.ready(cancel).await?;
+        let reviewer = self.reviewer(&endpoint).await?;
+        Ok((guard, reviewer))
     }
 
     async fn review(
@@ -98,14 +121,7 @@ impl ReviewExecutor {
         cancel: &CancellationToken,
     ) -> Result<ReviewResult, JobError> {
         progress.stage("loading model", 0, 0);
-        let _guard = tokio::select! {
-            guard = self.residency.acquire(REVIEWER) => guard?,
-            () = cancel.cancelled() => {
-                return Err(JobError::new(ErrorCode::Unavailable, "cancelled"));
-            }
-        };
-        let endpoint = self.server.ready(cancel).await?;
-        let reviewer = self.reviewer(&endpoint).await?;
+        let (_guard, reviewer) = self.live_reviewer(cancel).await?;
         let report = |update: Progress| progress.report(update);
         Ok(reviewer.review(spec, follow_up, &report, cancel).await?)
     }
@@ -172,15 +188,13 @@ impl Executor for ReviewExecutor {
     }
 }
 
+/// Planning asks the server for the size of the prompt template, so it
+/// loads the model like a review does.
 #[async_trait]
 impl ContextPlanner for ReviewExecutor {
     async fn plan(&self, spec: &ReviewSpec) -> Result<ContextPlan, JobError> {
-        let planner = self.planner.clone();
-        let spec = spec.clone();
-        tokio::task::spawn_blocking(move || planner.plan(&spec))
-            .await
-            .map_err(|error| JobError::internal(format!("planning failed: {error}")))?
-            .map_err(JobError::from)
+        let (_guard, reviewer) = self.live_reviewer(&CancellationToken::new()).await?;
+        Ok(reviewer.plan(spec).await?)
     }
 }
 

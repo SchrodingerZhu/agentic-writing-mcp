@@ -1,12 +1,11 @@
 //! GPU worker: inference backends, model residency, model provisioning and
 //! the slop and review executors.
 //!
-//! [`GpuWorker`] builds them from the worker configuration. Before a GPU
-//! worker registers, [`GpuWorker::prepare`] provisions the models and runs
-//! the review validation gate; afterwards [`GpuWorker::executors`] has an
-//! executor for each kind that is ready. Models load on first use and
-//! unload when idle or when the worker pauses
-//! ([`Residency::unload_all`](residency::Residency::unload_all)).
+//! [`GpuSetup`] builds them from the worker configuration. Before the worker
+//! first registers, it provisions the models and runs the review validation
+//! gate; the executors of the kinds that are ready then share one
+//! [`Residency`](residency::Residency). Models load on first use and unload
+//! when idle or when the worker pauses.
 
 mod gguf;
 pub mod manifest;
@@ -23,21 +22,22 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use awm_client::WorkerClient;
 use awm_core::config::{GpuConfig, Quantization};
-use awm_core::{JobError, WorkerConfig};
+use awm_core::{ErrorCode, JobError, WorkerConfig};
+use awm_review::{PromptSet, PromptSource};
 use awm_slop::calibrate::Thresholds;
-use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
-use crate::executors::{Executors, ProgressSink};
+use crate::executors::{ExecutorSetup, Executors, ProgressSink, Resources};
 use manifest::Validation;
 use memory::MemoryProbe;
 use provision::{ProvisionedModel, Provisioner};
 use residency::Residency;
 pub use review::{GateReport, REVIEWER, ReviewExecutor};
 pub use slop::{BINOCULARS, DETECTOR, SlopExecutor};
-use supervisor::{LlamaServer, LlamaServerOptions, MIN_SLOT_CONTEXT};
+use supervisor::{LlamaServer, LlamaServerOptions};
 
 /// Host memory for the prompt cache of `llama-server`, in MiB.
 const PROMPT_CACHE_MIB: u32 = 8192;
@@ -84,12 +84,61 @@ pub trait Backend: Send + Sync + 'static {
     fn memory(&self) -> BackendMemory;
 }
 
-/// What a GPU worker reports in its heartbeats.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GpuStatus {
-    pub memory_used_bytes: u64,
-    pub memory_budget_bytes: u64,
-    pub loaded_models: Vec<String>,
+/// Device memory and loaded models of a GPU worker, for its heartbeats and
+/// pauses.
+pub struct GpuResources {
+    residency: Arc<Residency>,
+    probe: MemoryProbe,
+    server: std::sync::Mutex<Option<Arc<LlamaServer>>>,
+}
+
+impl GpuResources {
+    pub fn residency(&self) -> &Arc<Residency> {
+        &self.residency
+    }
+
+    fn set_server(&self, server: Arc<LlamaServer>) {
+        if let Ok(mut slot) = self.server.lock() {
+            *slot = Some(server);
+        }
+    }
+
+    /// Processes this worker started, whose memory counts where the device
+    /// reports none.
+    fn children(&self) -> Vec<u32> {
+        self.server
+            .lock()
+            .ok()
+            .and_then(|server| server.as_ref()?.endpoint()?.pid)
+            .into_iter()
+            .collect()
+    }
+}
+
+#[async_trait]
+impl Resources for GpuResources {
+    async fn release(&self) -> Result<(), JobError> {
+        self.residency.unload_all().await
+    }
+
+    async fn release_idle(&self) -> Result<(), JobError> {
+        self.residency.unload_idle().await
+    }
+
+    fn loaded_models(&self) -> Vec<String> {
+        self.residency.loaded()
+    }
+
+    /// What the device reports in use, or the estimate of the loaded models.
+    fn memory_used(&self) -> u64 {
+        self.probe
+            .sample(&self.children())
+            .map_or_else(|| self.residency.memory_used(), |sample| sample.used)
+    }
+
+    fn memory_budget(&self) -> u64 {
+        self.residency.budget()
+    }
 }
 
 /// The outcome of [`GpuWorker::prepare`] per job kind.
@@ -106,9 +155,8 @@ pub struct GpuWorker {
     gpu: GpuConfig,
     review_slots: u32,
     cache_dir: PathBuf,
-    residency: Arc<Residency>,
+    resources: Arc<GpuResources>,
     provisioner: Provisioner,
-    probe: MemoryProbe,
     slop: Option<Arc<SlopExecutor>>,
     review: Option<Arc<ReviewExecutor>>,
 }
@@ -120,13 +168,6 @@ impl GpuWorker {
             .gpu
             .clone()
             .ok_or_else(|| JobError::invalid_input("a GPU worker needs a [gpu] section"))?;
-        if gpu.review_context < MIN_SLOT_CONTEXT {
-            return Err(JobError::invalid_input(format!(
-                "gpu.review_context is {}, but it must be at least {MIN_SLOT_CONTEXT} \
-                 so that the reviewer uses its long-context scaling",
-                gpu.review_context
-            )));
-        }
         let probe = MemoryProbe::detect(gpu.backend);
         let budget = match gpu.memory_budget {
             Some(budget) => budget.bytes(),
@@ -146,31 +187,43 @@ impl GpuWorker {
         Ok(Self {
             review_slots: config.slots.review,
             cache_dir: config.cache_dir.clone(),
-            residency,
+            resources: Arc::new(GpuResources {
+                residency,
+                probe,
+                server: std::sync::Mutex::new(None),
+            }),
             provisioner,
-            probe,
             slop: None,
             review: None,
             gpu,
         })
     }
 
-    pub fn residency(&self) -> &Arc<Residency> {
-        &self.residency
+    pub fn resources(&self) -> &Arc<GpuResources> {
+        &self.resources
     }
 
     pub fn provisioner(&self) -> &Provisioner {
         &self.provisioner
     }
 
-    /// Provisions the models and validates the reviewer. A kind whose
-    /// models fail stays without an executor; the other kind is unaffected.
+    fn residency(&self) -> &Arc<Residency> {
+        &self.resources.residency
+    }
+
+    /// Provisions the models and validates the reviewer, for the kinds not
+    /// prepared yet. A kind whose models fail stays without an executor;
+    /// the other kind is unaffected.
     pub async fn prepare(
         &mut self,
         progress: &ProgressSink,
         cancel: &CancellationToken,
     ) -> Readiness {
-        let slop = self.prepare_slop(progress).await;
+        let slop = if self.slop.is_some() {
+            Ok(())
+        } else {
+            self.prepare_slop(progress).await
+        };
         if let Err(error) = &slop {
             warn!(%error, "slop scoring is not available");
         }
@@ -200,7 +253,7 @@ impl GpuWorker {
         let detector_memory =
             file_size(&detector.dir.join("model.safetensors"))? + IN_PROCESS_OVERHEAD;
         let executor = SlopExecutor::new(
-            self.residency.clone(),
+            self.residency().clone(),
             Arc::new(slop::binoculars_backend(
                 observer_gguf,
                 performer_gguf,
@@ -225,6 +278,15 @@ impl GpuWorker {
         progress: &ProgressSink,
         cancel: &CancellationToken,
     ) -> Result<GateReport, JobError> {
+        if self.review.is_some() {
+            return Ok(GateReport {
+                passed: true,
+                detail: "validated before".into(),
+            });
+        }
+        let prompts = PromptSource::new(&self.cache_dir)
+            .load(&reqwest::Client::new())
+            .await?;
         let configured = self.gpu.models.reviewer.clone();
         let mut candidates = vec![configured.clone()];
         if configured
@@ -238,7 +300,7 @@ impl GpuWorker {
         let mut last = None;
         for spec in candidates {
             let model = self.provisioner.ensure(&spec, progress).await?;
-            let executor = Arc::new(self.review_executor(&model)?);
+            let executor = Arc::new(self.review_executor(&model, prompts.clone())?);
             let gate = match self.provisioner.validation(&model)? {
                 Some(recorded) => GateReport {
                     passed: recorded.passed,
@@ -260,17 +322,22 @@ impl GpuWorker {
             };
             if gate.passed {
                 info!(model = %spec.id(), "reviewer ready");
+                self.resources.set_server(executor.server().clone());
                 self.review = Some(executor);
                 return Ok(gate);
             }
             warn!(model = %spec.id(), detail = %gate.detail, "reviewer failed the validation gate");
-            self.residency.unload(REVIEWER).await?;
+            self.residency().unload(REVIEWER).await?;
             last = Some(gate);
         }
         Ok(last.expect("there is at least one candidate"))
     }
 
-    fn review_executor(&self, model: &ProvisionedModel) -> Result<ReviewExecutor, JobError> {
+    fn review_executor(
+        &self,
+        model: &ProvisionedModel,
+        prompts: PromptSet,
+    ) -> Result<ReviewExecutor, JobError> {
         let gguf = model.gguf.clone().ok_or_else(|| {
             JobError::invalid_input("the reviewer needs a quantization, since it runs as GGUF")
         })?;
@@ -288,14 +355,16 @@ impl GpuWorker {
         };
         let server = Arc::new(LlamaServer::new(REVIEWER.to_owned(), options, required));
         ReviewExecutor::new(
-            self.residency.clone(),
+            self.residency().clone(),
             server,
             &model.dir.join("tokenizer.json"),
+            prompts,
             vec![model.spec.id()],
         )
     }
 
-    /// An executor for each ready kind, and the review context planner.
+    /// An executor for each ready kind, the review context planner, and the
+    /// shared resources.
     pub fn executors(&self) -> Executors {
         let mut executors = Executors::new();
         if let Some(slop) = &self.slop {
@@ -305,32 +374,40 @@ impl GpuWorker {
             executors.insert(review.clone());
             executors.set_planner(review.clone());
         }
+        executors.set_resources(self.resources.clone());
         executors
     }
+}
 
-    /// Unloads models that stay unused for the configured idle time, until
-    /// `cancel` fires.
-    pub fn spawn_idle_unloader(&self, cancel: CancellationToken) -> JoinHandle<()> {
-        self.residency.clone().spawn_idle_unloader(cancel)
+/// Creates the GPU executors when the worker first connects: provisioning
+/// and validation run then, and run again on the next connection while no
+/// kind is ready.
+pub struct GpuSetup {
+    worker: tokio::sync::Mutex<GpuWorker>,
+}
+
+impl GpuSetup {
+    pub fn new(config: &WorkerConfig) -> Result<Self, JobError> {
+        Ok(Self {
+            worker: tokio::sync::Mutex::new(GpuWorker::new(config)?),
+        })
     }
+}
 
-    pub fn status(&self) -> GpuStatus {
-        let children: Vec<u32> = self
-            .review
-            .as_ref()
-            .and_then(|review| review.server().endpoint())
-            .and_then(|endpoint| endpoint.pid)
-            .into_iter()
-            .collect();
-        let memory_used_bytes = self
-            .probe
-            .sample(&children)
-            .map_or_else(|| self.residency.memory_used(), |sample| sample.used);
-        GpuStatus {
-            memory_used_bytes,
-            memory_budget_bytes: self.residency.budget(),
-            loaded_models: self.residency.loaded(),
+#[async_trait]
+impl ExecutorSetup for GpuSetup {
+    async fn build(&self, _client: &mut WorkerClient) -> Result<Executors, JobError> {
+        let mut worker = self.worker.lock().await;
+        let (progress, _) = ProgressSink::channel();
+        let readiness = worker.prepare(&progress, &CancellationToken::new()).await;
+        let executors = worker.executors();
+        if executors.iter().next().is_some() {
+            return Ok(executors);
         }
+        Err(match (readiness.slop, readiness.review) {
+            (Err(error), _) | (_, Err(error)) => error,
+            (Ok(()), Ok(gate)) => JobError::new(ErrorCode::Unavailable, gate.detail),
+        })
     }
 }
 

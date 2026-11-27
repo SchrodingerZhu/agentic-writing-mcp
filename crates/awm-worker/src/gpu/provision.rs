@@ -7,7 +7,7 @@
 //! and type is used as it is, so models converted elsewhere can be copied in
 //! together with their manifest entries.
 //!
-//! Conversion runs `convert_hf_to_gguf.py` from llama.cpp, then
+//! Conversion runs llama.cpp's `convert_hf_to_gguf`, then
 //! `llama-quantize` for quantized types; the F16 file it quantizes from is
 //! kept.
 
@@ -61,7 +61,7 @@ pub struct ProvisionedModel {
 /// The programs that convert models to GGUF.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConvertTools {
-    /// llama.cpp's `convert_hf_to_gguf.py`.
+    /// llama.cpp's `convert_hf_to_gguf` script.
     pub converter: PathBuf,
     pub quantize: PathBuf,
 }
@@ -69,7 +69,7 @@ pub struct ConvertTools {
 impl Default for ConvertTools {
     fn default() -> Self {
         Self {
-            converter: "convert_hf_to_gguf.py".into(),
+            converter: "convert_hf_to_gguf".into(),
             quantize: "llama-quantize".into(),
         }
     }
