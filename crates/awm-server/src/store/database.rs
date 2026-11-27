@@ -16,15 +16,20 @@
 //!
 //! Every write commits with immediate durability, so a change that returned
 //! survives a crash.
+//!
+//! A record written by an earlier version may hold a spec or result that no
+//! longer decodes. Listings skip such records, reading one fails, and the
+//! retention purge still removes it, since its index fields decode.
 
 use std::path::Path;
 
-use awm_core::{CacheKey, ErrorCode, JobError, JobId, JobKind};
+use awm_core::{CacheKey, ErrorCode, JobError, JobId, JobKind, JobState, Principal};
 use jiff::Timestamp;
 use redb::{
     Database, ReadTransaction, ReadableDatabase, ReadableTable, Table, TableDefinition,
     WriteTransaction,
 };
+use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{JobFilter, JobRecord, JobStore};
@@ -129,7 +134,7 @@ impl JobStore for RedbJobStore {
                     "an update of job {id} changed its id"
                 )));
             }
-            tables.unindex(&old)?;
+            tables.unindex(&IndexFields::of(&old))?;
             tables.put(&record)?;
             record
         };
@@ -154,7 +159,9 @@ impl JobStore for RedbJobStore {
                     break;
                 }
                 let id = entry.or_internal()?.0.value();
-                let record = load_indexed(&jobs, id)?;
+                let Some(record) = load_listed(&jobs, id)? else {
+                    continue;
+                };
                 if filter
                     .owner
                     .as_ref()
@@ -171,11 +178,15 @@ impl JobStore for RedbJobStore {
                 .or_internal()?;
             for entry in range.rev().take(limit) {
                 let (_, id) = entry.or_internal()?.0.value();
-                records.push(load_indexed(&jobs, id)?);
+                records.extend(load_listed(&jobs, id)?);
             }
         } else {
-            for entry in jobs.iter().or_internal()?.rev().take(limit) {
-                records.push(decode(entry.or_internal()?.1.value())?);
+            for entry in jobs.iter().or_internal()?.rev() {
+                if records.len() == limit {
+                    break;
+                }
+                let (id, bytes) = entry.or_internal()?;
+                records.extend(decode_listed(id.value(), bytes.value()));
             }
         }
         Ok(records)
@@ -188,7 +199,10 @@ impl JobStore for RedbJobStore {
         active
             .iter()
             .or_internal()?
-            .map(|entry| load_indexed(&jobs, entry.or_internal()?.0.value()))
+            .filter_map(|entry| match entry.or_internal() {
+                Ok((id, _)) => load_listed(&jobs, id.value()).transpose(),
+                Err(error) => Some(Err(error)),
+            })
             .collect()
     }
 
@@ -203,7 +217,7 @@ impl JobStore for RedbJobStore {
         match range.next() {
             Some(entry) => {
                 let (_, id) = entry.or_internal()?.0.value();
-                load_indexed(&jobs, id).map(Some)
+                load_listed(&jobs, id)
             }
             None => Ok(None),
         }
@@ -221,8 +235,15 @@ impl JobStore for RedbJobStore {
                 .collect::<Result<Vec<_>, _>>()
                 .or_internal()?;
             for &id in &ids {
-                let record = load_indexed(&tables.jobs, id)?;
-                tables.unindex(&record)?;
+                let fields = {
+                    let bytes = tables
+                        .jobs
+                        .get(id)
+                        .or_internal()?
+                        .ok_or_else(|| missing(id))?;
+                    IndexFields::decode(bytes.value())?
+                };
+                tables.unindex(&fields)?;
                 tables.jobs.remove(id).or_internal()?;
             }
             ids.len()
@@ -297,8 +318,8 @@ impl<'txn> WriteTables<'txn> {
         Ok(())
     }
 
-    /// Removes the index entries of `record`, leaving the record itself.
-    fn unindex(&mut self, record: &JobRecord) -> Result<()> {
+    /// Removes the index entries of a record, leaving the record itself.
+    fn unindex(&mut self, record: &IndexFields) -> Result<()> {
         let id = key(record.id);
         let owner = record.owner.to_string();
         self.owners.remove((owner.as_str(), id)).or_internal()?;
@@ -327,19 +348,68 @@ fn load(jobs: &impl ReadableTable<u128, &'static [u8]>, id: u128) -> Result<Opti
     }
 }
 
-/// Loads a record that an index names.
-fn load_indexed(jobs: &impl ReadableTable<u128, &'static [u8]>, id: u128) -> Result<JobRecord> {
-    load(jobs, id)?.ok_or_else(|| {
-        JobError::internal(format!(
-            "an index names job {} but the job is missing",
-            Uuid::from_u128(id)
-        ))
-    })
+/// Loads a record that an index names for a listing; `None` for one that
+/// does not decode.
+fn load_listed(
+    jobs: &impl ReadableTable<u128, &'static [u8]>,
+    id: u128,
+) -> Result<Option<JobRecord>> {
+    let bytes = jobs.get(id).or_internal()?.ok_or_else(|| missing(id))?;
+    Ok(decode_listed(id, bytes.value()))
+}
+
+fn decode_listed(id: u128, bytes: &[u8]) -> Option<JobRecord> {
+    match serde_json::from_slice(bytes) {
+        Ok(record) => Some(record),
+        Err(error) => {
+            tracing::debug!(job = %Uuid::from_u128(id), %error, "skipping a job record of an earlier version");
+            None
+        }
+    }
 }
 
 fn decode(bytes: &[u8]) -> Result<JobRecord> {
-    serde_json::from_slice(bytes)
-        .map_err(|error| JobError::internal(format!("cannot decode a job record: {error}")))
+    serde_json::from_slice(bytes).map_err(|error| {
+        JobError::new(
+            ErrorCode::Unsupported,
+            format!("the job was stored by an earlier version and cannot be read: {error}"),
+        )
+    })
+}
+
+fn missing(id: u128) -> JobError {
+    JobError::internal(format!(
+        "an index names job {} but the job is missing",
+        Uuid::from_u128(id)
+    ))
+}
+
+/// The fields of a record that its index entries use. Unlike whole records,
+/// they decode whatever spec or result an earlier version stored.
+#[derive(Deserialize)]
+struct IndexFields {
+    id: JobId,
+    owner: Principal,
+    key: Option<CacheKey>,
+    state: JobState,
+    updated_at: Timestamp,
+}
+
+impl IndexFields {
+    fn of(record: &JobRecord) -> Self {
+        Self {
+            id: record.id,
+            owner: record.owner.clone(),
+            key: record.key.clone(),
+            state: record.state.clone(),
+            updated_at: record.updated_at,
+        }
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self> {
+        serde_json::from_slice(bytes)
+            .map_err(|error| JobError::internal(format!("cannot decode a job record: {error}")))
+    }
 }
 
 /// Turns database errors into internal job errors.
@@ -356,7 +426,7 @@ impl<T, E: Into<redb::Error>> OrInternal<T> for std::result::Result<T, E> {
 #[cfg(test)]
 mod tests {
     use awm_core::spec::{TextFormat, WritingType};
-    use awm_core::{JobSpec, JobState, Principal, SteSpec};
+    use awm_core::{JobSpec, SteSpec};
     use jiff::SignedDuration;
 
     use super::*;
@@ -505,6 +575,46 @@ mod tests {
         };
         assert_eq!(ids(&store.list(&all).unwrap()), [active.id, recent.id]);
         assert_eq!(store.purge_finished(cutoff).unwrap(), 0);
+    }
+
+    #[test]
+    fn records_of_an_earlier_version_are_skipped_and_purged() {
+        let (_dir, store) = open();
+        let now = Timestamp::now();
+        let old = record("alice@h1", "old");
+        let current = record("alice@h1", "current");
+        store.insert(&old).unwrap();
+        store.insert(&current).unwrap();
+        cancel(&store, old.id, now - SignedDuration::from_hours(48));
+        // Give the old record a spec that this version cannot decode.
+        let txn = store.db.begin_write().unwrap();
+        {
+            let mut jobs = txn.open_table(JOBS).unwrap();
+            let mut value: serde_json::Value =
+                serde_json::from_slice(jobs.get(key(old.id)).unwrap().unwrap().value()).unwrap();
+            value["spec"] = serde_json::json!({"kind": "retired", "text": "old"});
+            let bytes = serde_json::to_vec(&value).unwrap();
+            jobs.insert(key(old.id), bytes.as_slice()).unwrap();
+        }
+        txn.commit().unwrap();
+
+        let all = JobFilter {
+            owner: Some(old.owner.clone()),
+            ..JobFilter::default()
+        };
+        assert_eq!(ids(&store.list(&all).unwrap()), [current.id]);
+        assert_eq!(
+            ids(&store.list(&JobFilter::default()).unwrap()),
+            [current.id]
+        );
+        assert_eq!(store.get(old.id).unwrap_err().code, ErrorCode::Unsupported);
+        assert_eq!(
+            store
+                .purge_finished(now - SignedDuration::from_hours(24))
+                .unwrap(),
+            1
+        );
+        assert_eq!(store.get(old.id).unwrap(), None);
     }
 
     #[test]
