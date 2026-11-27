@@ -11,6 +11,7 @@ authors = ["Schrodinger ZHU Yifan"]
 repository = "https://github.com/SchrodingerZhu/agentic-writing-mcp"
 
 [workspace.dependencies]
+pulldown-cmark = { version = "0.13.6", default-features = false }
 awm-client = { path = "crates/awm-client" }
 awm-core = { path = "crates/awm-core" }
 awm-llama = { path = "crates/awm-llama" }

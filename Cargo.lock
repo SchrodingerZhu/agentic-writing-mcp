@@ -404,11 +404,13 @@ version = "0.1.0"
 dependencies = [
  "awm-core",
  "blake3",
+ "foyer",
  "harper-brill",
  "harper-core",
  "lopdf",
  "pdf-extract",
  "postcard",
+ "pulldown-cmark",
  "regex",
  "serde",
  "serde_json",
