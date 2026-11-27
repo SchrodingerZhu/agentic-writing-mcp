@@ -1,6 +1,10 @@
 //! GPU worker: inference backends, model residency, model provisioning and
 //! the slop and review executors.
 
+mod gguf;
+pub mod manifest;
+pub mod memory;
+mod prose;
 pub mod provision;
 pub mod residency;
 pub mod supervisor;
