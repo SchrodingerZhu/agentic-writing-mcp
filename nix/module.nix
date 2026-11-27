@@ -202,12 +202,10 @@ let
     if login_path=$("$SHELL" -l -c 'printf %s "$PATH"'); then
       PATH="$login_path:$PATH"
     fi
-    exec ${lib.getExe cfg.package} mcp install ${
-      lib.escapeShellArgs (
-        optional (!lib.elem "claude" cfg.mcp.clients) "--no-claude"
-        ++ optional (!lib.elem "codex" cfg.mcp.clients) "--no-codex"
-      )
-    }
+    # Register the wrapper on the system path, which stays valid across
+    # upgrades and puts the programs that `awm` needs on its PATH.
+    exec ${lib.getExe cfg.package} mcp install --client ${cfg.mcp.client} \
+      --command /run/current-system/sw/bin/awm
   '';
 
   settingsOption =
@@ -446,18 +444,20 @@ in
           MCP server with their coding agents.
         '';
       };
-      clients = mkOption {
-        type = types.listOf (
-          types.enum [
-            "claude"
-            "codex"
-          ]
-        );
-        default = [
+      client = mkOption {
+        type = types.enum [
           "claude"
           "codex"
+          "all"
         ];
-        description = "Coding agents to register the MCP server with.";
+        default = "all";
+        description = ''
+          Coding agents to register the MCP server with. `all` registers
+          with each agent that the user has installed. A single agent is
+          always registered: Codex even before it is installed, and Claude
+          Code fails the login service when `claude` is not on the user's
+          PATH.
+        '';
       };
     };
   };

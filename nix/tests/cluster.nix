@@ -106,10 +106,11 @@ in
           enable = true;
           inherit serverAddress;
         };
-        # Codex only: registering with Claude Code needs its CLI.
+        # Codex only, which is registered even though it is not installed;
+        # registering with Claude Code needs its CLI.
         mcp = {
           users = [ "alice" ];
-          clients = [ "codex" ];
+          client = "codex";
         };
       };
       users.users = {
@@ -261,7 +262,14 @@ in
 
     with subtest("MCP registration at login, for listed users only"):
         client.succeed("loginctl enable-linger alice bob")
-        client.wait_until_succeeds("grep -q agentic-writing /home/alice/.codex/config.toml", timeout=60)
+        client.wait_until_succeeds("test -e /home/alice/.codex/config.toml", timeout=60)
+        client.succeed(
+            "grep -qx 'command = \"/run/current-system/sw/bin/awm\"' /home/alice/.codex/config.toml"
+        )
+        client.succeed(
+            "runuser -u alice -- awm mcp install --client codex"
+            " --command /run/current-system/sw/bin/awm --check"
+        )
         client.wait_until_succeeds(
             "systemctl --user -M bob@ show -P ConditionResult agentic-writing-mcp-install.service | grep -qx no",
             timeout=60,

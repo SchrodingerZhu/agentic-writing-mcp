@@ -28,17 +28,25 @@ const CODEX_STARTUP_TIMEOUT_SEC: i64 = 20;
 /// Seconds Codex waits for a tool call: more than the longest `get_job` wait.
 const CODEX_TOOL_TIMEOUT_SEC: i64 = 1800;
 
+/// The coding agents to register the server with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clients {
+    /// Claude Code, through `claude mcp add --scope user`; fails when
+    /// `claude` is not on `PATH`.
+    Claude,
+    /// Codex, in its `config.toml`, whether or not `codex` is installed yet.
+    Codex,
+    /// Every agent that is installed; the others are skipped.
+    All,
+}
+
 /// What to register, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallOptions {
-    /// The `awm` executable that agents start as `awm mcp`. When a program of
-    /// the same name on `PATH` is the same file, that path is registered
-    /// instead, as it outlives upgrades that replace the file.
+    /// The `awm` executable that agents start as `awm mcp`, registered as
+    /// given; see [`default_command`].
     pub command: PathBuf,
-    /// Register with Claude Code through `claude mcp add --scope user`.
-    pub claude: bool,
-    /// Register in Codex's `config.toml`.
-    pub codex: bool,
+    pub clients: Clients,
     /// Codex's configuration file; defaults to `~/.codex/config.toml`.
     pub codex_config: Option<PathBuf>,
     /// Report the changes without making them.
@@ -64,6 +72,13 @@ impl InstallReport {
 /// registrations are current.
 pub fn install(options: &InstallOptions) -> anyhow::Result<InstallReport> {
     install_in(options, &Environment::from_process()?)
+}
+
+/// The running executable, or a program of the same name on `PATH` that is
+/// the same file, as that path outlives upgrades that replace the file.
+pub fn default_command() -> anyhow::Result<PathBuf> {
+    let exe = std::env::current_exe().context("cannot locate the running executable")?;
+    Ok(stable_command(&exe, std::env::var_os("PATH").as_deref()))
 }
 
 /// The parts of the process environment that locate the agents.
@@ -94,15 +109,14 @@ impl Environment {
 fn install_in(options: &InstallOptions, env: &Environment) -> anyhow::Result<InstallReport> {
     let command = std::path::absolute(&options.command)
         .with_context(|| format!("cannot resolve {}", options.command.display()))?;
-    let command = stable_command(&command, env.path.as_deref());
     let Some(command) = command.to_str() else {
         bail!("{} is not valid UTF-8", command.display());
     };
     let mut report = InstallReport::default();
-    if options.claude {
-        install_claude(command, env, options.dry_run, &mut report)?;
+    if options.clients != Clients::Codex {
+        install_claude(command, options, env, &mut report)?;
     }
-    if options.codex {
+    if options.clients != Clients::Claude {
         install_codex(command, options, env, &mut report)?;
     }
     Ok(report)
@@ -164,10 +178,11 @@ impl StdioServer {
 
 fn install_claude(
     command: &str,
+    options: &InstallOptions,
     env: &Environment,
-    dry_run: bool,
     report: &mut InstallReport,
 ) -> anyhow::Result<()> {
+    let dry_run = options.dry_run;
     let config = env
         .claude_config_dir
         .as_ref()
@@ -183,6 +198,9 @@ fn install_claude(
         return Ok(());
     }
     let Some(claude) = env.find_program("claude") else {
+        if options.clients == Clients::Claude {
+            bail!("cannot register with Claude Code: `claude` is not on PATH");
+        }
         report
             .notes
             .push("Claude Code: skipped, `claude` is not on PATH".into());
@@ -298,7 +316,10 @@ fn install_codex(
                 .codex_home
                 .clone()
                 .unwrap_or_else(|| env.home.join(".codex"));
-            if !dir.exists() && env.find_program("codex").is_none() {
+            if options.clients == Clients::All
+                && !dir.exists()
+                && env.find_program("codex").is_none()
+            {
                 report.notes.push(format!(
                     "Codex: skipped, `codex` is not on PATH and {} does not exist",
                     dir.display()
@@ -504,8 +525,7 @@ esac
     fn options(command: &Path) -> InstallOptions {
         InstallOptions {
             command: command.to_owned(),
-            claude: true,
-            codex: true,
+            clients: Clients::All,
             codex_config: None,
             dry_run: false,
         }
@@ -575,7 +595,7 @@ esac
         .unwrap();
         let report = install_in(
             &InstallOptions {
-                codex: false,
+                clients: Clients::Claude,
                 ..options(&fixture.awm)
             },
             &fixture.env,
@@ -599,7 +619,7 @@ esac
         fs::write(&config, &original).unwrap();
         let report = install_in(
             &InstallOptions {
-                claude: false,
+                clients: Clients::Codex,
                 ..options(&fixture.awm)
             },
             &fixture.env,
@@ -625,6 +645,19 @@ esac
         let report = install_in(&options(&fixture.awm), &fixture.env).unwrap();
         assert!(report.is_current());
         assert_eq!(report.notes.len(), 2);
+
+        // An agent asked for by name is registered, or the install fails.
+        let codex = InstallOptions {
+            clients: Clients::Codex,
+            ..options(&fixture.awm)
+        };
+        assert_eq!(install_in(&codex, &fixture.env).unwrap().changes.len(), 1);
+        assert!(fixture.env.home.join(".codex/config.toml").exists());
+        let claude = InstallOptions {
+            clients: Clients::Claude,
+            ..options(&fixture.awm)
+        };
+        assert!(install_in(&claude, &fixture.env).is_err());
     }
 
     #[test]

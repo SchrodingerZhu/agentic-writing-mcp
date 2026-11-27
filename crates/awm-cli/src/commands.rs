@@ -30,12 +30,23 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         }
         Command::Mcp { command: None } => awm_mcp::serve_stdio(socket).await,
         Command::Mcp {
-            command: Some(McpCommand::Install { client, check }),
+            command:
+                Some(McpCommand::Install {
+                    client,
+                    command,
+                    check,
+                }),
         } => {
             let report = awm_mcp::install(&awm_mcp::InstallOptions {
-                command: std::env::current_exe()?,
-                claude: client != McpClient::Codex,
-                codex: client != McpClient::Claude,
+                command: match command {
+                    Some(command) => command,
+                    None => awm_mcp::default_command()?,
+                },
+                clients: match client {
+                    McpClient::Claude => awm_mcp::Clients::Claude,
+                    McpClient::Codex => awm_mcp::Clients::Codex,
+                    McpClient::All => awm_mcp::Clients::All,
+                },
                 codex_config: None,
                 dry_run: check,
             })?;

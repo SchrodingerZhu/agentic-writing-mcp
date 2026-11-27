@@ -103,9 +103,15 @@ enum Command {
 enum McpCommand {
     /// Register `awm mcp` with Claude Code and Codex for the current user.
     Install {
-        /// Which agent to register with.
+        /// Which agent to register with. `all` skips agents that are not
+        /// installed; a named agent is registered even if Codex is not
+        /// installed yet, and fails if `claude` is not on PATH.
         #[arg(long, value_enum, default_value_t = McpClient::All)]
         client: McpClient,
+        /// The `awm` executable to register; by default this one, or the
+        /// same file found on PATH.
+        #[arg(long, value_name = "PATH")]
+        command: Option<PathBuf>,
         /// Report what would change and exit non-zero if anything would.
         #[arg(long)]
         check: bool,
