@@ -141,11 +141,7 @@ fn executor_setup(
 
 #[cfg(feature = "gpu")]
 fn gpu_setup(config: &WorkerConfig) -> anyhow::Result<Arc<dyn ExecutorSetup>> {
-    let gpu = config
-        .gpu
-        .as_ref()
-        .context("a GPU worker needs a [gpu] section in its configuration")?;
-    Ok(Arc::new(crate::executors::gpu_executors(gpu)))
+    Ok(Arc::new(crate::gpu::GpuSetup::new(config)?))
 }
 
 #[cfg(not(feature = "gpu"))]
