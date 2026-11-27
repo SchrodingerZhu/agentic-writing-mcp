@@ -232,10 +232,16 @@ impl Residency {
         self.shared.stop_where(|_| true).await
     }
 
+    /// Stops the backend called `name` unless it is held.
+    pub async fn unload(&self, name: &str) -> Result<(), JobError> {
+        self.shared.stop_unheld(name).await
+    }
+
     /// Runs [`unload_idle`](Self::unload_idle) periodically until `cancel`
     /// fires.
     pub fn spawn_idle_unloader(self: Arc<Self>, cancel: CancellationToken) -> JoinHandle<()> {
-        let period = (self.shared.idle_unload / 4).clamp(Duration::from_secs(1), Duration::from_secs(60));
+        let period =
+            (self.shared.idle_unload / 4).clamp(Duration::from_secs(1), Duration::from_secs(60));
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(period);
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -275,7 +281,9 @@ impl Residency {
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, BTreeMap<String, Entry>> {
         // The map stays consistent even if a holder panicked.
-        self.entries.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn set_state(&self, name: &str, state: State) {

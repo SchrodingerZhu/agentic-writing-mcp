@@ -9,6 +9,7 @@
 use std::ops::Range;
 
 use awm_core::TextFormat;
+use awm_core::report::Span;
 
 /// Prose built from a source text.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -66,9 +67,8 @@ impl Prose {
                 out.push(range.start + lead..range.start + lead + trimmed.len());
             }
         };
-        let mut lines = text.split_inclusive('\n').peekable();
         let mut pos = 0;
-        while let Some(line) = lines.next() {
+        for line in text.split_inclusive('\n') {
             pos += line.len();
             if line.trim().is_empty() && pos > start {
                 push(start..pos);
@@ -88,7 +88,16 @@ impl Prose {
     }
 
     fn source_end(&self, prose_end: usize) -> usize {
-        self.source_start(prose_end - 1) + 1
+        let last = prose_end - 1;
+        let i = self.segments.partition_point(|s| s.prose <= last);
+        let Some(segment) = i.checked_sub(1).map(|i| self.segments[i]) else {
+            return self.segments.first().map_or(0, |s| s.source);
+        };
+        if last < segment.prose + segment.len {
+            segment.source + (last - segment.prose) + 1
+        } else {
+            segment.source + segment.len
+        }
     }
 
     /// Appends `source[range]`, without leading whitespace at the start of
@@ -145,10 +154,45 @@ impl Prose {
     }
 }
 
+/// Lines and columns of byte offsets in a text.
+pub struct LineIndex<'a> {
+    text: &'a str,
+    line_starts: Vec<usize>,
+}
+
+impl<'a> LineIndex<'a> {
+    pub fn new(text: &'a str) -> Self {
+        let line_starts = std::iter::once(0)
+            .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+            .collect();
+        Self { text, line_starts }
+    }
+
+    pub fn span(&self, range: Range<usize>) -> Span {
+        let line = self.line_starts.partition_point(|&s| s <= range.start) - 1;
+        let col = self.text[self.line_starts[line]..range.start]
+            .chars()
+            .count()
+            + 1;
+        Span {
+            start_byte: range.start,
+            end_byte: range.end,
+            line: u32::try_from(line + 1).unwrap_or(u32::MAX),
+            col: u32::try_from(col).unwrap_or(u32::MAX),
+        }
+    }
+}
+
 fn detect(source: &str) -> TextFormat {
-    if ["\\documentclass", "\\begin{", "\\section", "\\cite{", "\\emph{"]
-        .iter()
-        .any(|marker| source.contains(marker))
+    if [
+        "\\documentclass",
+        "\\begin{",
+        "\\section",
+        "\\cite{",
+        "\\emph{",
+    ]
+    .iter()
+    .any(|marker| source.contains(marker))
     {
         return TextFormat::Latex;
     }
@@ -168,26 +212,74 @@ fn detect(source: &str) -> TextFormat {
 
 /// Environments whose content is not prose.
 const SKIPPED_ENVIRONMENTS: &[&str] = &[
-    "equation", "equation*", "align", "align*", "gather", "gather*", "multline", "multline*",
-    "eqnarray", "eqnarray*", "displaymath", "math", "verbatim", "Verbatim", "lstlisting",
-    "minted", "comment", "tikzpicture", "tabular", "tabular*", "tabularx", "algorithmic",
+    "equation",
+    "equation*",
+    "align",
+    "align*",
+    "gather",
+    "gather*",
+    "multline",
+    "multline*",
+    "eqnarray",
+    "eqnarray*",
+    "displaymath",
+    "math",
+    "verbatim",
+    "Verbatim",
+    "lstlisting",
+    "minted",
+    "comment",
+    "tikzpicture",
+    "tabular",
+    "tabular*",
+    "tabularx",
+    "algorithmic",
     "thebibliography",
 ];
 
 /// Commands whose argument is a heading or caption: kept as its own paragraph.
 const HEADING_COMMANDS: &[&str] = &[
-    "part", "chapter", "section", "subsection", "subsubsection", "paragraph", "subparagraph",
-    "title", "caption",
+    "part",
+    "chapter",
+    "section",
+    "subsection",
+    "subsubsection",
+    "paragraph",
+    "subparagraph",
+    "title",
+    "caption",
 ];
 
 /// Commands left out with their arguments, and how many arguments they take.
 const DROPPED_COMMANDS: &[(&str, usize)] = &[
-    ("cite", 1), ("citep", 1), ("citet", 1), ("citealp", 1), ("citeauthor", 1),
-    ("citeyear", 1), ("nocite", 1), ("ref", 1), ("eqref", 1), ("pageref", 1), ("autoref", 1),
-    ("cref", 1), ("Cref", 1), ("label", 1), ("url", 1), ("includegraphics", 1), ("input", 1),
-    ("include", 1), ("bibliography", 1), ("bibliographystyle", 1), ("usepackage", 1),
-    ("documentclass", 1), ("vspace", 1), ("hspace", 1), ("setlength", 2), ("newcommand", 2),
-    ("renewcommand", 2), ("href", 1),
+    ("cite", 1),
+    ("citep", 1),
+    ("citet", 1),
+    ("citealp", 1),
+    ("citeauthor", 1),
+    ("citeyear", 1),
+    ("nocite", 1),
+    ("ref", 1),
+    ("eqref", 1),
+    ("pageref", 1),
+    ("autoref", 1),
+    ("cref", 1),
+    ("Cref", 1),
+    ("label", 1),
+    ("url", 1),
+    ("includegraphics", 1),
+    ("input", 1),
+    ("include", 1),
+    ("bibliography", 1),
+    ("bibliographystyle", 1),
+    ("usepackage", 1),
+    ("documentclass", 1),
+    ("vspace", 1),
+    ("hspace", 1),
+    ("setlength", 2),
+    ("newcommand", 2),
+    ("renewcommand", 2),
+    ("href", 1),
 ];
 
 #[derive(Clone, Copy)]
@@ -450,7 +542,12 @@ impl<'a> Markdown<'a> {
             }
             let run_end = self.bytes[self.pos..]
                 .iter()
-                .position(|b| matches!(b, b'`' | b'$' | b'<' | b'!' | b'[' | b'*' | b'_' | b'\\' | b'\n'))
+                .position(|b| {
+                    matches!(
+                        b,
+                        b'`' | b'$' | b'<' | b'!' | b'[' | b'*' | b'_' | b'\\' | b'\n'
+                    )
+                })
                 .map_or(len, |i| self.pos + i);
             self.prose.copy(self.source, self.pos..run_end);
             self.pos = run_end;
@@ -540,7 +637,10 @@ impl<'a> Markdown<'a> {
                 let close = if rest.starts_with("<!--") {
                     self.find(at, "-->").map(|i| i + 3)
                 } else {
-                    let tag = rest.as_bytes().get(1).is_some_and(|b| b.is_ascii_alphabetic() || *b == b'/');
+                    let tag = rest
+                        .as_bytes()
+                        .get(1)
+                        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'/');
                     rest.find(['>', '\n'])
                         .filter(|&i| tag && rest.as_bytes()[i] == b'>')
                         .map(|i| at + i + 1)

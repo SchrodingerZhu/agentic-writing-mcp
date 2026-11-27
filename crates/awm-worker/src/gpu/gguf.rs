@@ -202,7 +202,12 @@ pub(crate) mod tests {
     use super::*;
 
     /// A GGUF header with the metadata of a small model and no tensors.
-    pub(crate) fn synthetic_gguf(layers: u32, heads: u32, kv_heads: u32, embedding: u32) -> Vec<u8> {
+    pub(crate) fn synthetic_gguf(
+        layers: u32,
+        heads: u32,
+        kv_heads: u32,
+        embedding: u32,
+    ) -> Vec<u8> {
         let mut out = Vec::new();
         let string = |out: &mut Vec<u8>, s: &str| {
             out.extend((s.len() as u64).to_le_bytes());

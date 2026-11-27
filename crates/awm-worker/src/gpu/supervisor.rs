@@ -170,9 +170,8 @@ impl LlamaServer {
     /// server is stopped or `cancel` fires.
     pub async fn ready(&self, cancel: &CancellationToken) -> Result<Endpoint, JobError> {
         let mut status = self.status.subscribe();
-        let wait = status.wait_for(|status| {
-            matches!(status.health, Health::Ready | Health::Stopped)
-        });
+        let wait =
+            status.wait_for(|status| matches!(status.health, Health::Ready | Health::Stopped));
         let status = tokio::select! {
             status = wait => status.map_err(|_| unavailable("the server supervisor ended"))?.clone(),
             () = cancel.cancelled() => return Err(unavailable("cancelled")),
@@ -230,9 +229,15 @@ impl Backend for LlamaServer {
             Health::Ready => Ok(()),
             Health::Failed(message) => {
                 self.stop().await?;
-                Err(unavailable(format!("{} did not start: {message}", self.name)))
+                Err(unavailable(format!(
+                    "{} did not start: {message}",
+                    self.name
+                )))
             }
-            _ => Err(unavailable(format!("{} was stopped while starting", self.name))),
+            _ => Err(unavailable(format!(
+                "{} was stopped while starting",
+                self.name
+            ))),
         }
     }
 
@@ -356,10 +361,7 @@ async fn run_once(
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
-            return Outcome::Failed(format!(
-                "cannot run {}: {error}",
-                options.binary.display()
-            ));
+            return Outcome::Failed(format!("cannot run {}: {error}", options.binary.display()));
         }
     };
     let pid = child.id();
@@ -477,10 +479,7 @@ async fn terminate(child: &mut Child) {
     }
 }
 
-async fn forward_output(
-    output: impl AsyncRead + Unpin,
-    tail: Arc<Mutex<VecDeque<String>>>,
-) {
+async fn forward_output(output: impl AsyncRead + Unpin, tail: Arc<Mutex<VecDeque<String>>>) {
     let mut lines = BufReader::new(output).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         debug!(target: "llama_server", "{line}");

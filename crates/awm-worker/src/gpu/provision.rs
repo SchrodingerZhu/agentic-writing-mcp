@@ -180,7 +180,8 @@ impl Provisioner {
         if let Some(quantization) = spec.quantization
             && gguf.is_none()
         {
-            self.convert(spec, quantization, &snapshot, progress).await?;
+            self.convert(spec, quantization, &snapshot, progress)
+                .await?;
         }
 
         self.blocking(progress, {
@@ -188,7 +189,9 @@ impl Provisioner {
             move |this, progress| this.local_with(&spec, Some(&progress))
         })
         .await?
-        .ok_or_else(|| JobError::internal(format!("{} does not verify after provisioning", spec.id())))
+        .ok_or_else(|| {
+            JobError::internal(format!("{} does not verify after provisioning", spec.id()))
+        })
     }
 
     /// The recorded validation of the model's GGUF file.
@@ -292,7 +295,10 @@ impl Provisioner {
         let ignored: Vec<String> = if weights {
             Vec::new()
         } else {
-            WEIGHT_EXTENSIONS.iter().map(|ext| format!("*{ext}")).collect()
+            WEIGHT_EXTENSIONS
+                .iter()
+                .map(|ext| format!("*{ext}"))
+                .collect()
         };
         let allowed: Vec<String> = spec
             .files
@@ -371,9 +377,14 @@ impl Provisioner {
                 let out = models.join(gguf_file_name(spec, base_type));
                 progress.stage(&format!("converting {} to {base_type}", spec.repo), 0, 0);
                 let mut args: Vec<OsString> = vec![snapshot.into(), "--outfile".into()];
-                args.extend([partial(&out).into(), "--outtype".into(), base_type.as_str().into()]);
+                args.extend([
+                    partial(&out).into(),
+                    "--outtype".into(),
+                    base_type.as_str().into(),
+                ]);
                 run_tool(&self.tools.converter, &args).await?;
-                self.finish_gguf(spec, base_type, &out, None, progress).await?;
+                self.finish_gguf(spec, base_type, &out, None, progress)
+                    .await?;
                 out
             }
         };
@@ -463,7 +474,12 @@ fn find_local(
         patterns: &spec.files,
         weights: spec.quantization.is_none(),
     };
-    for snapshot in manifest.snapshots(spec).collect::<Vec<_>>().into_iter().rev() {
+    for snapshot in manifest
+        .snapshots(spec)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+    {
         let paths: Vec<String> = snapshot.repo_paths().map(str::to_owned).collect();
         if !selection.covered_by(&paths) {
             continue;
@@ -605,7 +621,12 @@ fn list_files(dir: &Path) -> Vec<String> {
 
 /// File name of a converted model, such as `falcon-7b-ec89142b-f16.gguf`.
 fn gguf_file_name(spec: &ModelSpec, quantization: Quantization) -> String {
-    let name = spec.repo.rsplit('/').next().unwrap_or(&spec.repo).to_lowercase();
+    let name = spec
+        .repo
+        .rsplit('/')
+        .next()
+        .unwrap_or(&spec.repo)
+        .to_lowercase();
     let revision: String = spec.revision.chars().take(8).collect();
     format!("{name}-{revision}-{quantization}.gguf")
 }
@@ -671,7 +692,9 @@ impl ProgressHandler for DownloadProgress {
             DownloadEvent::Start { total_bytes, .. } => state.total = *total_bytes,
             DownloadEvent::Progress { files } => {
                 for file in files {
-                    state.files.insert(file.filename.clone(), file.bytes_completed);
+                    state
+                        .files
+                        .insert(file.filename.clone(), file.bytes_completed);
                 }
             }
             DownloadEvent::AggregateProgress {
@@ -700,7 +723,10 @@ mod tests {
 
     #[test]
     fn globs_stay_within_a_directory() {
-        assert!(glob_match("model-*.safetensors", "model-00001-of-00002.safetensors"));
+        assert!(glob_match(
+            "model-*.safetensors",
+            "model-00001-of-00002.safetensors"
+        ));
         assert!(glob_match("*.json", "config.json"));
         assert!(!glob_match("*.json", "coreml/config.json"));
         assert!(glob_match("coreml/*", "coreml/model"));
@@ -783,7 +809,10 @@ mod tests {
         let manifest = Manifest::load(&provisioner.models_dir()).unwrap();
         let q8 = manifest.gguf(&spec, Quantization::Q8_0).unwrap();
         assert_eq!(q8.kind, "Q8_0");
-        assert_eq!(q8.quantized_from.as_deref(), Some("model-1b-01234567-f16.gguf"));
+        assert_eq!(
+            q8.quantized_from.as_deref(),
+            Some("model-1b-01234567-f16.gguf")
+        );
         assert!(manifest.gguf(&spec, Quantization::F16).is_some());
         // Weights of converted models are not recorded.
         let snapshot_entry = manifest.snapshots(&spec).next().unwrap();
@@ -858,10 +887,17 @@ mod tests {
         let provisioner = Provisioner::new(cache.path(), None);
         let (progress, _) = ProgressSink::channel();
         let model = provisioner.ensure(&spec, &progress).await.unwrap();
-        assert_eq!((model.dir.as_path(), model.gguf), (snapshot.as_path(), None));
+        assert_eq!(
+            (model.dir.as_path(), model.gguf),
+            (snapshot.as_path(), None)
+        );
         let manifest = Manifest::load(&provisioner.models_dir()).unwrap();
         let entry = manifest.snapshots(&spec).next().unwrap();
         assert_eq!(entry.files.len(), 3);
-        assert!(entry.dir.starts_with("../hf/models--org--Model-1B/snapshots/"));
+        assert!(
+            entry
+                .dir
+                .starts_with("../hf/models--org--Model-1B/snapshots/")
+        );
     }
 }

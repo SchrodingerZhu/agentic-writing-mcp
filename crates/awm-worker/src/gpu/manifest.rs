@@ -119,7 +119,9 @@ impl SnapshotEntry {
 
     /// Paths of the files relative to [`dir`](Self::dir).
     pub fn repo_paths(&self) -> impl Iterator<Item = &str> {
-        self.files.iter().filter_map(|record| self.repo_path(record))
+        self.files
+            .iter()
+            .filter_map(|record| self.repo_path(record))
     }
 }
 
@@ -141,8 +143,10 @@ impl Manifest {
 
     /// Writes the manifest to `dir` atomically.
     pub fn save(&mut self, dir: &Path) -> io::Result<()> {
-        self.extra
-            .insert("generated".into(), Value::String(Timestamp::now().to_string()));
+        self.extra.insert(
+            "generated".into(),
+            Value::String(Timestamp::now().to_string()),
+        );
         let mut json = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
         json.push(b'\n');
         write_atomic(&dir.join(MANIFEST_FILE), &json)
@@ -150,7 +154,9 @@ impl Manifest {
 
     pub fn gguf(&self, spec: &ModelSpec, quantization: Quantization) -> Option<&GgufEntry> {
         let source = Source::of(spec);
-        self.gguf.iter().find(|entry| entry.matches(&source, quantization))
+        self.gguf
+            .iter()
+            .find(|entry| entry.matches(&source, quantization))
     }
 
     /// Adds `entry`, replacing entries for the same file or the same source
@@ -171,7 +177,9 @@ impl Manifest {
     /// Snapshots of the spec's revision, most recently added last.
     pub fn snapshots<'a>(&'a self, spec: &ModelSpec) -> impl Iterator<Item = &'a SnapshotEntry> {
         let source = Source::of(spec);
-        self.snapshots.iter().filter(move |entry| entry.source == source)
+        self.snapshots
+            .iter()
+            .filter(move |entry| entry.source == source)
     }
 
     /// Adds `entry`, replacing an entry for the same directory.
@@ -210,7 +218,11 @@ pub fn relative(dir: &Path, path: &Path) -> String {
         .zip(path.components())
         .take_while(|(a, b)| a == b)
         .count();
-    let mut parts: Vec<String> = dir.components().skip(common).map(|_| "..".to_owned()).collect();
+    let mut parts: Vec<String> = dir
+        .components()
+        .skip(common)
+        .map(|_| "..".to_owned())
+        .collect();
     parts.extend(
         path.components()
             .skip(common)
@@ -269,7 +281,11 @@ impl Verifier {
     }
 
     /// Whether the file matches `record`. Blocks while hashing.
-    pub fn verify(&mut self, record: &FileRecord, progress: Option<&ProgressSink>) -> io::Result<bool> {
+    pub fn verify(
+        &mut self,
+        record: &FileRecord,
+        progress: Option<&ProgressSink>,
+    ) -> io::Result<bool> {
         let path = self.resolve(&record.file)?;
         let metadata = match fs::metadata(&path) {
             Ok(metadata) => metadata,
@@ -303,7 +319,11 @@ impl Verifier {
     }
 
     /// Hashes the file at `path` and returns its record.
-    pub fn record(&mut self, path: &Path, progress: Option<&ProgressSink>) -> io::Result<FileRecord> {
+    pub fn record(
+        &mut self,
+        path: &Path,
+        progress: Option<&ProgressSink>,
+    ) -> io::Result<FileRecord> {
         let file = relative(&self.dir, path);
         let metadata = fs::metadata(path)?;
         let record = FileRecord {
@@ -394,7 +414,10 @@ mod tests {
         }"#;
         let mut manifest: Manifest = serde_json::from_str(text).unwrap();
         let spec = ModelSpec::new("org/m", "r1", &[], Some(Quantization::Q8_0));
-        assert_eq!(manifest.gguf(&spec, Quantization::Q8_0).unwrap().file, "m-q8_0.gguf");
+        assert_eq!(
+            manifest.gguf(&spec, Quantization::Q8_0).unwrap().file,
+            "m-q8_0.gguf"
+        );
         assert!(manifest.gguf(&spec, Quantization::F16).is_none());
         let snapshot = manifest.snapshots(&spec).next().unwrap();
         assert_eq!(snapshot.repo_paths().collect::<Vec<_>>(), ["config.json"]);

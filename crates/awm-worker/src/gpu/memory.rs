@@ -157,12 +157,17 @@ unsafe extern "C" {
     fn dlerror() -> *mut c_char;
 }
 
+type InitFn = unsafe extern "C" fn() -> NvmlReturn;
+type DeviceCountFn = unsafe extern "C" fn(*mut c_uint) -> NvmlReturn;
+type DeviceByIndexFn = unsafe extern "C" fn(c_uint, *mut NvmlDevice) -> NvmlReturn;
+type MemoryInfoFn = unsafe extern "C" fn(NvmlDevice, *mut NvmlMemory) -> NvmlReturn;
+
 /// The NVML functions used here. The library stays loaded for the life of
 /// the process.
 pub struct Nvml {
-    device_count: unsafe extern "C" fn(*mut c_uint) -> NvmlReturn,
-    device_by_index: unsafe extern "C" fn(c_uint, *mut NvmlDevice) -> NvmlReturn,
-    memory_info: unsafe extern "C" fn(NvmlDevice, *mut NvmlMemory) -> NvmlReturn,
+    device_count: DeviceCountFn,
+    device_by_index: DeviceByIndexFn,
+    memory_info: MemoryInfoFn,
 }
 
 // SAFETY: NVML is thread-safe after initialization, and `Nvml` holds only
@@ -187,14 +192,17 @@ impl Nvml {
                     Ok(pointer)
                 }
             };
-            let init: unsafe extern "C" fn() -> NvmlReturn =
-                std::mem::transmute(symbol(c"nvmlInit_v2")?);
+            let init = std::mem::transmute::<*mut c_void, InitFn>(symbol(c"nvmlInit_v2")?);
             let nvml = Self {
-                device_count: std::mem::transmute::<*mut c_void, _>(symbol(c"nvmlDeviceGetCount_v2")?),
-                device_by_index: std::mem::transmute::<*mut c_void, _>(symbol(
+                device_count: std::mem::transmute::<*mut c_void, DeviceCountFn>(symbol(
+                    c"nvmlDeviceGetCount_v2",
+                )?),
+                device_by_index: std::mem::transmute::<*mut c_void, DeviceByIndexFn>(symbol(
                     c"nvmlDeviceGetHandleByIndex_v2",
                 )?),
-                memory_info: std::mem::transmute::<*mut c_void, _>(symbol(c"nvmlDeviceGetMemoryInfo")?),
+                memory_info: std::mem::transmute::<*mut c_void, MemoryInfoFn>(symbol(
+                    c"nvmlDeviceGetMemoryInfo",
+                )?),
             };
             match init() {
                 NVML_SUCCESS => Ok(nvml),
@@ -261,7 +269,7 @@ mod tests {
             fs::write(device.join(name), format!("{value}\n")).unwrap();
         }
         let devices = amdgpu_devices(drm.path());
-        assert_eq!(devices, [device.clone()]);
+        assert_eq!(devices, std::slice::from_ref(&device));
         assert_eq!(
             MemoryProbe::Amdgpu(devices).sample(&[]),
             Some(MemorySample {
