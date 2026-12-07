@@ -461,6 +461,7 @@ in
       };
       client = mkOption {
         type = types.enum [
+          "antigravity"
           "claude"
           "codex"
           "all"
@@ -469,9 +470,9 @@ in
         description = ''
           Coding agents to register the MCP server with. `all` registers
           with each agent that the user has installed. A single agent is
-          always registered: Codex even before it is installed, and Claude
-          Code fails the login service when `claude` is not on the user's
-          PATH.
+          always registered: Antigravity and Codex even before they are
+          installed, and Claude Code fails the login service when `claude`
+          is not on the user's PATH.
         '';
       };
     };

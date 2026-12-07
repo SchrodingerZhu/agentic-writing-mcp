@@ -95,11 +95,12 @@ enum Command {
 
 #[derive(Debug, Subcommand)]
 enum McpCommand {
-    /// Register `awm mcp` with Claude Code and Codex for the current user.
+    /// Register `awm mcp` with Antigravity, Claude Code and Codex for the
+    /// current user.
     Install {
         /// Which agent to register with. `all` skips agents that are not
-        /// installed; a named agent is registered even if Codex is not
-        /// installed yet, and fails if `claude` is not on PATH.
+        /// installed. A named agent registers Antigravity or Codex even before
+        /// you install it, and fails if `claude` is not on PATH.
         #[arg(long, value_enum, default_value_t = McpClient::All)]
         client: McpClient,
         /// The `awm` executable to register; by default this one, or the
@@ -114,6 +115,7 @@ enum McpCommand {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 enum McpClient {
+    Antigravity,
     Claude,
     Codex,
     All,

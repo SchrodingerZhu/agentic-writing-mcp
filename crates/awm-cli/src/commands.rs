@@ -43,10 +43,12 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
                     None => awm_mcp::default_command()?,
                 },
                 clients: match client {
+                    McpClient::Antigravity => awm_mcp::Clients::Antigravity,
                     McpClient::Claude => awm_mcp::Clients::Claude,
                     McpClient::Codex => awm_mcp::Clients::Codex,
                     McpClient::All => awm_mcp::Clients::All,
                 },
+                antigravity_config: None,
                 codex_config: None,
                 dry_run: check,
             })?;

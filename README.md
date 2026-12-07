@@ -128,7 +128,7 @@ services.agentic-writing = {
     memoryBudget = "56GiB";
   };
 
-  # Register `awm mcp` with Claude Code and Codex when these users log in.
+  # Register `awm mcp` with Antigravity, Claude Code and Codex when these users log in.
   mcp.users = [ "alice" ];
 };
 ```
@@ -205,7 +205,7 @@ are in [nix/module.nix](nix/module.nix).
 | `gateway.enable`, `gateway.serverAddress` | The gateway of a host without the server. |
 | `worker.cpu.*` | The CPU worker: `serverAddress`, `nodeName`, `slots.ste`, `slots.slop`. |
 | `worker.gpu.*` | The GPU worker: `backend` (`rocm`, `vulkan` or `cuda`), `serverAddress`, `nodeName`, `hfTokenFile`, `memoryBudget`. |
-| `mcp.users`, `mcp.client` | Users for whom `awm mcp install` runs at login, and the agents to register (`claude`, `codex` or `all`). |
+| `mcp.users`, `mcp.client` | Users for whom `awm mcp install` runs at login, and the agents to register (`antigravity`, `claude`, `codex` or `all`). |
 | `*.settings` | Further keys of the component's TOML file. |
 
 Each component reads a TOML file (`server.toml`, `gateway.toml`,
@@ -229,13 +229,14 @@ are rejected at start-up. Some keys that are often changed:
 
 ## MCP tools
 
-`awm mcp install` registers `awm mcp` for the current user: with Claude Code
-through `claude mcp add --scope user`, and with Codex in
-`~/.codex/config.toml`. It changes nothing when the registration is current.
+`awm mcp install` registers `awm mcp` for the current user: with Antigravity
+in `~/.gemini/config/mcp_config.json`, with Claude Code through
+`claude mcp add --scope user`, and with Codex in `~/.codex/config.toml`. It
+changes nothing when the registration is current.
 
 | Option | Meaning |
 |---|---|
-| `--client claude\|codex\|all` | The agents to register with. `all` (the default) skips agents that are not installed; a named agent is always registered, and `claude` fails when the `claude` program is not on `PATH`. |
+| `--client antigravity\|claude\|codex\|all` | The agents to register with. `all` (the default) skips agents that are not installed. A named agent always registers Antigravity or Codex, and `claude` fails when the `claude` program is not on `PATH`. |
 | `--command PATH` | The `awm` executable to register. By default the running one, or the same file found on `PATH`. |
 | `--check` | Report what would change, and fail if anything would. |
 
